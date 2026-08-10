@@ -84,6 +84,12 @@ The session does not need to be deleted, committed, or moved. An audit of an
 active session is point-in-time: its source SHA-256 covers only the transcript
 prefix acquired at that run. Audit again after later instructions or edits.
 
+SessionSleuth does not infer reliable project boundaries inside one artifact
+that deliberately mixes unrelated tasks. Such an audit recovers the combined
+request history and can make unrelated requirements fail against one workspace.
+Use task-specific artifacts, or use `review` with an explicit goal when the
+selected conversation is not scoped to the target work.
+
 ## Verdict Policy
 
 The model can return `pass`, `fail`, or `indeterminate` for each active
