@@ -4,7 +4,7 @@ SessionSleuth 설치 및 사용 가이드
 문서 기준
 ---------
 
-- SessionSleuth: 0.6.0
+- SessionSleuth: 0.7.0
 - 작성일: 2026-08-10
 - 대상 환경: Linux, Python 3.10 이상, Git은 gate·CI에서 필요하며 review는 선택
 - 용도: Codex 또는 Claude Code가 남긴 작업 결과와 세션 기록을 별도로 검증
@@ -319,6 +319,18 @@ JSON으로 확인하려면 다음을 사용한다.
 세션의 사용자 요청을 자동 복원하고 현재 결과를 검증하려면 audit-session을
 사용한다. 목표를 다시 작성할 필요가 없다.
 
+현재 Codex 안에서 Skill 또는 셸 도구로 실행한다면 가장 간단한 명령은 다음이다.
+CODEX_THREAD_ID와 정확히 일치하는 세션만 선택하며 공유 계정의 최신 파일을
+추측하지 않는다.
+
+  "$HOME/.venvs/sessionsleuth/bin/sessionsleuth" audit-session \
+    --current \
+    --workspace /실제/작업/프로젝트 \
+    --timeout 900
+
+별도의 일반 터미널에서는 CODEX_THREAD_ID가 전달되지 않을 수 있으므로 정확한
+JSONL 경로를 사용한다.
+
   "$HOME/.venvs/sessionsleuth/bin/sessionsleuth" audit-session \
     "$HOME/.codex/sessions/YYYY/MM/DD/rollout-SESSION_ID.jsonl" \
     --workspace /실제/작업/프로젝트 \
@@ -450,6 +462,13 @@ watcher, build daemon을 멈추고 같은 goal_id로 다시 실행한다.
 대규모 저장소 또는 NFS에서는 검증 전후 Git content snapshot에 시간이 걸릴 수
 있다. --timeout은 reviewer 제한이며, snapshot도 별도의 bounded timeout을 가진다.
 
+13-7. doctor의 source is world-readable
+
+세션 로그를 다른 Unix 사용자도 읽을 수 있는 권한이다. SessionSleuth는 upstream
+로그 권한을 자동 변경하지 않는다. 서버 운영자와 확인해 CODEX_HOME 및 세션 파일의
+group/other 읽기 권한을 제한한다. 같은 Linux UID를 여러 사람이 공유한다면 chmod만으로
+서로를 격리할 수 없으므로 계정 분리가 필요하다.
+
 
 14. 업데이트
 ------------
@@ -465,7 +484,8 @@ watcher, build daemon을 멈추고 같은 goal_id로 다시 실행한다.
 15. 현재 한계
 -------------
 
-- 공유 계정에서는 세션 소유권을 자동 추정하지 않으므로 정확한 JSONL을 선택해야 한다.
+- 공유 계정의 활성 Codex에서는 --current로 CODEX_THREAD_ID를 정확히 대조하고,
+  일반 터미널이나 과거 세션은 정확한 JSONL 경로를 선택해야 한다.
 - 여러 세션을 자동 탐색해 하나의 대화로 추정하지 않으므로 관련 로그를 시간순으로 전달해야 한다.
 - reviewer의 판단이 정답임을 보장하지 않는다.
 - 같은 provider의 새 문맥 검증은 교차 provider 검증보다 독립성이 낮다.

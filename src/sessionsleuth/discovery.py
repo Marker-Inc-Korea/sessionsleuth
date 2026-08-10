@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -10,6 +11,8 @@ from pathlib import Path
 from typing import Literal
 
 from .models import AgentKind
+
+_CODEX_THREAD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,127}")
 
 
 class DiscoveryError(ValueError):
@@ -103,3 +106,37 @@ def latest_session(
     if not candidates:
         raise DiscoveryError("session_not_found", "no supported local session was discovered")
     return candidates[0]
+
+
+def current_codex_session(
+    *,
+    roots: Mapping[AgentKind, Path] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> SessionCandidate:
+    """Resolve the exact active Codex artifact without global newest-file guessing."""
+
+    environment = os.environ if environ is None else environ
+    thread_id = environment.get("CODEX_THREAD_ID", "")
+    if not _CODEX_THREAD_ID_RE.fullmatch(thread_id):
+        raise DiscoveryError(
+            "current_session_unavailable",
+            "CODEX_THREAD_ID is unavailable; provide the exact session JSONL path",
+        )
+    candidates = discover_sessions(agent="codex", roots=roots)
+    suffix = f"-{thread_id}"
+    matches = [
+        candidate
+        for candidate in candidates
+        if candidate.path.stem.endswith(suffix)
+    ]
+    if not matches:
+        raise DiscoveryError(
+            "current_session_not_found",
+            "no Codex session artifact matched CODEX_THREAD_ID",
+        )
+    if len(matches) != 1:
+        raise DiscoveryError(
+            "current_session_ambiguous",
+            "multiple Codex artifacts matched CODEX_THREAD_ID; provide an exact path",
+        )
+    return matches[0]

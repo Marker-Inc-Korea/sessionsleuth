@@ -14,8 +14,8 @@ read-only agent verifies active requirements against the workspace.
 1. Resolve the target workspace independently from session storage. It may be Git or a
    bounded plain directory.
 2. Prefer session artifact paths supplied by the user.
-3. For the current Codex session, match `CODEX_THREAD_ID` to exactly one JSONL under
-   `${CODEX_HOME:-$HOME/.codex}/sessions`.
+3. For the current Codex session, use `audit-session --current`; the CLI exact-matches
+   `CODEX_THREAD_ID` to one JSONL under `${CODEX_HOME:-$HOME/.codex}/sessions`.
 4. For Claude Code or an earlier session, use an exact user-supplied artifact. If several
    artifacts may belong to the task, present only bounded metadata and ask the user to
    select them.
@@ -39,6 +39,13 @@ sessionsleuth doctor
 
 Run one bounded audit, passing paths as separate shell arguments rather than building an
 `eval` string:
+
+```bash
+sessionsleuth audit-session --current \
+  --workspace /absolute/path/to/workspace
+```
+
+If the user supplied an earlier or Claude Code artifact, pass its exact path:
 
 ```bash
 sessionsleuth audit-session SESSION.jsonl \

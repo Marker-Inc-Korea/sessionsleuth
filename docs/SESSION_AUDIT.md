@@ -14,7 +14,9 @@ One audit uses two explicit semantic agent invocations plus deterministic
 evidence controls:
 
 1. SessionSleuth acquires one or more JSONL artifacts with file, record, line,
-   and message bounds and computes each source SHA-256.
+   and message bounds and computes each source SHA-256. Audit acquisition hashes
+   every byte and classifies every valid record while retaining only bounded
+   requirement-bearing records in memory.
 2. It normalizes user and assistant messages, removes recognized secrets,
    Korean PII, home paths, and control characters, and assigns stable `M0001`
    evidence IDs.
@@ -47,10 +49,17 @@ invocations and the receipt records `cross_vendor=false`.
 The log and workspace are independent paths:
 
 ```bash
+sessionsleuth audit-session --current --workspace /path/to/workspace
+
+# Or provide an exact artifact from a normal shell.
 sessionsleuth audit-session \
   /path/to/codex/rollout-session.jsonl \
   --workspace /path/to/workspace
 ```
+
+`--current` is available only for Codex invocations that inherit a valid
+`CODEX_THREAD_ID`, such as the bundled Skill. It exact-matches that ID to one
+artifact filename. It fails rather than falling back to newest-file selection.
 
 For a task continued across sessions, supply artifacts in conversation order:
 
@@ -105,7 +114,8 @@ sessionsleuth schema session-audit
 
 Do not select the globally newest artifact when several people share one Unix
 account. Supply an exact path, or for the current Codex session match the exact
-`CODEX_THREAD_ID` under `${CODEX_HOME:-$HOME/.codex}/sessions`. If ownership or
+`CODEX_THREAD_ID` with `--current` under
+`${CODEX_HOME:-$HOME/.codex}/sessions`. If ownership or
 ordering is ambiguous, stop and select the artifacts explicitly rather than
 reading unrelated transcripts.
 

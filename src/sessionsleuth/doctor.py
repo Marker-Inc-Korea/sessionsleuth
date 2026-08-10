@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import stat
 from datetime import datetime, timezone
-from typing import cast
+from typing import Literal, cast
 
 from . import __version__
-from .acquisition import AcquisitionError, acquire_jsonl
+from .acquisition import AcquisitionError
 from .discovery import default_roots, discover_sessions
 from .models import DOCTOR_SCHEMA, JsonValue
-from .parsers import ParserError, detect_parser
+from .parsers import ParserError, parse_session
 from .privacy import safe_preview, sha256_text
 
 
@@ -56,19 +56,23 @@ def run_doctor() -> dict[str, JsonValue]:
         }
     )
     for agent in ("claude-code", "codex"):
+        parse_agent = cast(Literal["claude-code", "codex"], agent)
         candidate = next((item for item in candidates if item.agent == agent), None)
         if candidate is None:
             continue
         try:
             mode = candidate.path.lstat().st_mode
-            acquired = acquire_jsonl(candidate.path)
-            parser = detect_parser(acquired)
-            trace = parser.parse(acquired)
+            world_readable = bool(mode & stat.S_IROTH)
+            trace = parse_session(
+                candidate.path,
+                agent=parse_agent,
+                purpose="requirements",
+            )
             status = (
                 "fail"
-                if parser.agent != agent
+                if trace.agent != agent
                 else "warn"
-                if trace.completeness == "partial"
+                if trace.completeness == "partial" or world_readable
                 else "pass"
             )
             coverage = (
@@ -76,20 +80,31 @@ def run_doctor() -> dict[str, JsonValue]:
                 if trace.valid_source_records
                 else 1.0
             )
+            suffixes: list[str] = []
+            if trace.warnings:
+                suffixes.append(f"warnings={len(trace.warnings)}")
+            if world_readable:
+                suffixes.append("source is world-readable")
+            warning_suffix = f"; {'; '.join(suffixes)}" if suffixes else ""
             checks.append(
                 {
                     "check": f"{agent}.latest-schema",
                     "status": status,
-                    "message": f"latest artifact matched {parser.agent} with {coverage:.1%} parser coverage",
+                    "message": (
+                        f"latest artifact matched {trace.agent} with "
+                        f"{coverage:.1%} parser coverage{warning_suffix}"
+                    ),
                     "source_name": safe_preview(candidate.path.name, limit=160),
-                    "source_sha256": acquired.source_sha256,
-                    "source_world_readable": bool(mode & stat.S_IROTH),
+                    "source_sha256": trace.source_sha256,
+                    "source_world_readable": world_readable,
                     "unsupported_records": sum(trace.unsupported_record_types.values()),
+                    "warning_count": len(trace.warnings),
                 }
             )
         except (AcquisitionError, ParserError, OSError) as exc:
             code = getattr(exc, "code", type(exc).__name__)
             bounded_out = isinstance(exc, AcquisitionError) and code in {
+                "retained_record_limit_exceeded",
                 "source_too_large",
                 "record_limit_exceeded",
             }

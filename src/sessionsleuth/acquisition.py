@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import stat
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +19,20 @@ from .models import AcquisitionWarning
 DEFAULT_MAX_FILE_BYTES = 128 * 1024 * 1024
 DEFAULT_MAX_LINE_BYTES = 8 * 1024 * 1024
 DEFAULT_MAX_RECORDS = 100_000
+MAX_OBSERVED_RECORD_TYPES = 256
+
+RecordSelector = Callable[[Mapping[str, Any]], bool]
+_TYPE_LABEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}")
+_PAYLOAD_RECORD_TYPES = frozenset(
+    {
+        "compacted",
+        "event_msg",
+        "response_item",
+        "session_meta",
+        "turn_context",
+        "world_state",
+    }
+)
 
 
 class AcquisitionError(ValueError):
@@ -44,11 +60,40 @@ class AcquiredJsonl:
     source_mtime: str
     acquired_at: str
     records: tuple[JsonlRecord, ...]
+    valid_record_count: int
+    record_type_counts: Mapping[str, int]
     warnings: tuple[AcquisitionWarning, ...]
 
     @property
     def complete(self) -> bool:
         return not self.warnings
+
+
+def _type_label(value: Any) -> str:
+    if isinstance(value, str) and _TYPE_LABEL_RE.fullmatch(value):
+        return value
+    return "<invalid>"
+
+
+def record_signature(value: Mapping[str, Any]) -> str:
+    """Return a bounded structural type label without retaining record content."""
+
+    outer = _type_label(value.get("type"))
+    if outer not in _PAYLOAD_RECORD_TYPES:
+        return outer
+    payload = value.get("payload")
+    if not isinstance(payload, Mapping):
+        return f"{outer}:<invalid-payload>"
+    if outer not in {"event_msg", "response_item"}:
+        return outer
+    return f"{outer}:{_type_label(payload.get('type'))}"
+
+
+def _count_signature(counts: Counter[str], signature: str) -> None:
+    if signature in counts or len(counts) < MAX_OBSERVED_RECORD_TYPES:
+        counts[signature] += 1
+    else:
+        counts["<other-record-types>"] += 1
 
 
 def _iso_timestamp(value: float) -> str:
@@ -150,19 +195,28 @@ def acquire_jsonl(
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     max_line_bytes: int = DEFAULT_MAX_LINE_BYTES,
     max_records: int = DEFAULT_MAX_RECORDS,
+    selector: RecordSelector | None = None,
+    max_retained_records: int | None = None,
 ) -> AcquiredJsonl:
-    """Acquire a regular, non-symlink JSONL file without retaining raw lines."""
+    """Acquire and hash JSONL, optionally retaining a bounded structural subset."""
 
-    if max_line_bytes < 1 or max_records < 1 or max_file_bytes < 1:
+    if (
+        max_line_bytes < 1
+        or max_records < 1
+        or max_file_bytes < 1
+        or (max_retained_records is not None and max_retained_records < 1)
+    ):
         raise AcquisitionError("invalid_limit", "acquisition limits must be positive")
 
     path = Path(source).expanduser()
     descriptor, metadata = _open_regular_file(path, max_file_bytes=max_file_bytes)
     digest = hashlib.sha256()
     records: list[JsonlRecord] = []
+    record_type_counts: Counter[str] = Counter()
     warnings: list[AcquisitionWarning] = []
     bytes_read = 0
     line_number = 0
+    valid_record_count = 0
 
     try:
         with os.fdopen(descriptor, "rb", closefd=True) as handle:
@@ -231,6 +285,18 @@ def acquire_jsonl(
                         )
                     )
                     continue
+                valid_record_count += 1
+                _count_signature(record_type_counts, record_signature(value))
+                if selector is not None and not selector(value):
+                    continue
+                if (
+                    max_retained_records is not None
+                    and len(records) >= max_retained_records
+                ):
+                    raise AcquisitionError(
+                        "retained_record_limit_exceeded",
+                        "session source contains too many audit-relevant records",
+                    )
                 records.append(
                     JsonlRecord(
                         line_number=line_number,
@@ -251,5 +317,7 @@ def acquire_jsonl(
         source_mtime=_iso_timestamp(metadata.st_mtime),
         acquired_at=datetime.now(timezone.utc).isoformat(),
         records=tuple(records),
+        valid_record_count=valid_record_count,
+        record_type_counts=dict(record_type_counts),
         warnings=tuple(warnings),
     )

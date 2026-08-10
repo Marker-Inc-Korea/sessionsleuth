@@ -71,11 +71,20 @@ sessionsleuth inspect --last --output case-001
 나열합니다.
 
 ```bash
+sessionsleuth audit-session --current \
+  --workspace /path/to/workspace
+
+# 일반 터미널에서는 정확한 로그 경로를 지정합니다.
 sessionsleuth audit-session \
   /path/to/codex/rollout-session.jsonl \
   --workspace /path/to/workspace
 sessionsleuth inbox
 ```
+
+`--current`는 활성 Codex가 자식 프로세스로 실행할 때 전달하는
+`CODEX_THREAD_ID`와 파일명을 정확히 대조합니다. 공유 계정의 가장 최신 파일을
+추측하지 않습니다. 별도 터미널이나 Claude Code에서는 정확한 JSONL 경로를
+지정해야 합니다.
 
 요구사항 해석과 구현 판정은 실제 Codex 또는 Claude Code의 서로 분리된 새
 호출이 수행합니다. Python 규칙은 자연어 정답을 흉내 내지 않고, 인용한 사용자

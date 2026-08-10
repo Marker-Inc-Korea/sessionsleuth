@@ -16,7 +16,7 @@ record structure rather than relying only on the path or file name.
 | Agent | Tier | Recognized record families | Deliberate omissions |
 |---|---|---|---|
 | Claude Code | Supported, adapter public beta | `assistant`, `user`, `system`, `permission-mode`, `mode`, `file-history-snapshot`, `attachment`, `queue-operation`, `ai-title`, `last-prompt`; text, thinking, tool-use, and tool-result blocks | Thinking bodies, title/prompt bodies, raw messages/results, snapshot and queue content |
-| Codex CLI | Supported, adapter public beta | `session_meta`, `turn_context`, `event_msg`, `response_item`, `world_state`; function calls/results, messages, task/token markers, reasoning markers | Reasoning bodies, base instructions, raw messages/results, world-state body |
+| Codex CLI | Supported, adapter public beta | `session_meta`, `turn_context`, `event_msg`, `response_item`, `world_state`, `compacted`; function/custom-tool calls and results, tool/web search, patch results, messages, task/token/thread markers, reasoning markers | Reasoning and compaction bodies, base instructions, raw messages/results, world-state body |
 
 The adapter label is public beta because these are local implementation
 artifacts, not stable vendor APIs. It does not mean unsupported input is silently
@@ -99,7 +99,10 @@ sessionsleuth inspect path/to/session.jsonl --agent auto
 
 `doctor` checks default roots, bounded discovery, and the newest source for each
 agent. It reports a hashed locator, source name, source digest, and schema match;
-it does not print record content.
+it does not print record content. It uses the audit acquisition profile: every
+byte is hashed and every valid record is classified, while only up to 20,000
+requirement-bearing records are retained from a source bounded to 512 MiB and
+500,000 records. Full forensic timelines keep the stricter default bound.
 
 ## Failure Semantics
 

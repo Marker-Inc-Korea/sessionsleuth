@@ -63,7 +63,7 @@ hook-payload attestation service.
 | The historian invents or mislinks a requirement | Exact structured fields, sequential IDs, known source-message IDs, required user evidence, replacement-link checks, and bounded output; semantic interpretation risk remains |
 | An unsupported source record hides a later request | Partial acquisition or parser coverage forces the final audit to `indeterminate` despite a model pass |
 | Transcript credentials or common Korean PII reach the model | Pre-extraction type-only redaction and no raw message persistence; uncommon identifiers and business content remain residual risks |
-| A shared-account audit selects another user's newest session | `audit-session` requires explicit source paths; the bundled Skill forbids global-newest ownership inference and requires disambiguation |
+| A shared-account audit selects another user's newest session | Explicit paths remain supported; `--current` exact-matches `CODEX_THREAD_ID` and fails on missing or ambiguous matches instead of selecting the globally newest artifact |
 | Raw session or private receipt state is placed in the reviewed workspace | Session artifacts and delegation state roots inside the target are rejected before semantic review |
 
 ## Trust Assumptions

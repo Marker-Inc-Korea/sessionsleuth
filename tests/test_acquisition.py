@@ -78,3 +78,29 @@ def test_duplicate_keys_and_nonstandard_constants_are_rejected(tmp_path: Path) -
         "non_standard_json_constant",
     ]
     assert [record.value for record in acquired.records] == [{"type": "valid"}]
+
+
+def test_filtered_acquisition_hashes_and_counts_every_valid_record(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "filtered.jsonl"
+    source.write_text(
+        '{"type":"keep"}\n'
+        '{"type":"drop"}\n'
+        '{"type":"event_msg","payload":{"type":"user_message"}}\n',
+        encoding="utf-8",
+    )
+
+    acquired = acquire_jsonl(
+        source,
+        selector=lambda value: value.get("type") == "keep",
+        max_retained_records=1,
+    )
+
+    assert acquired.valid_record_count == 3
+    assert len(acquired.records) == 1
+    assert acquired.record_type_counts == {
+        "keep": 1,
+        "drop": 1,
+        "event_msg:user_message": 1,
+    }

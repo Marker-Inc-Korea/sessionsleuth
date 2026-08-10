@@ -38,6 +38,7 @@ MAX_SESSION_MESSAGES = 4096
 MAX_SESSION_MESSAGE_BYTES = 256 * 1024
 MAX_SESSION_TRANSCRIPT_BYTES = 1536 * 1024
 MAX_ACTIVE_REQUIREMENTS = 32
+MAX_ASSISTANT_CONTEXT_PER_USER = 2
 
 
 class SessionAuditError(ValueError):
@@ -223,51 +224,63 @@ def _source_document(trace: SessionTrace, index: int) -> dict[str, Any]:
 def _collect_messages(
     traces: Sequence[SessionTrace],
 ) -> tuple[list[SessionMessage], bool]:
-    messages: list[SessionMessage] = []
-    redacted = False
-    total_bytes = 0
+    selected_events: list[tuple[int, Any]] = []
+    assistant_context: list[tuple[int, Any]] = []
     for source_index, trace in enumerate(traces, start=1):
         for event in trace.events:
             if event.kind != "message" or event.actor not in {"user", "assistant"}:
                 continue
-            raw = event.private.get("text")
-            if not isinstance(raw, str) or not raw.strip():
+            if event.actor == "assistant":
+                assistant_context.append((source_index, event))
+                assistant_context = assistant_context[-MAX_ASSISTANT_CONTEXT_PER_USER:]
                 continue
-            raw = raw.strip()
-            raw_size = len(raw.encode("utf-8", errors="replace"))
-            if raw_size > MAX_SESSION_MESSAGE_BYTES:
-                raise SessionAuditError(
-                    "session_message_too_large",
-                    "one session message exceeds the extraction bound",
-                )
-            safe_text = redact_text(raw)
-            redacted = redacted or safe_text != raw
-            total_bytes += len(safe_text.encode("utf-8"))
-            if total_bytes > MAX_SESSION_TRANSCRIPT_BYTES:
-                raise SessionAuditError(
-                    "session_transcript_too_large",
-                    "session messages exceed the extraction prompt bound",
-                )
-            if len(messages) >= MAX_SESSION_MESSAGES:
-                raise SessionAuditError(
-                    "session_message_limit_exceeded",
-                    "session contains too many messages for one audit",
-                )
-            actor: Literal["user", "assistant"] = (
-                "user" if event.actor == "user" else "assistant"
+            selected_events.extend(assistant_context)
+            assistant_context.clear()
+            selected_events.append((source_index, event))
+
+    messages: list[SessionMessage] = []
+    redacted = False
+    total_bytes = 0
+    for source_index, event in selected_events:
+        raw = event.private.get("text")
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        raw = raw.strip()
+        raw_size = len(raw.encode("utf-8", errors="replace"))
+        if raw_size > MAX_SESSION_MESSAGE_BYTES:
+            raise SessionAuditError(
+                "session_message_too_large",
+                "one session message exceeds the extraction bound",
             )
-            messages.append(
-                SessionMessage(
-                    message_id=f"M{len(messages) + 1:04d}",
-                    source_index=source_index,
-                    source_sha256=trace.source_sha256,
-                    event_id=event.event_id,
-                    source_line=event.source_line,
-                    timestamp=event.timestamp,
-                    actor=actor,
-                    text=safe_text,
-                )
+        safe_text = redact_text(raw)
+        redacted = redacted or safe_text != raw
+        total_bytes += len(safe_text.encode("utf-8"))
+        if total_bytes > MAX_SESSION_TRANSCRIPT_BYTES:
+            raise SessionAuditError(
+                "session_transcript_too_large",
+                "session messages exceed the extraction prompt bound",
             )
+        if len(messages) >= MAX_SESSION_MESSAGES:
+            raise SessionAuditError(
+                "session_message_limit_exceeded",
+                "session contains too many messages for one audit",
+            )
+        actor: Literal["user", "assistant"] = (
+            "user" if event.actor == "user" else "assistant"
+        )
+        trace = traces[source_index - 1]
+        messages.append(
+            SessionMessage(
+                message_id=f"M{len(messages) + 1:04d}",
+                source_index=source_index,
+                source_sha256=trace.source_sha256,
+                event_id=event.event_id,
+                source_line=event.source_line,
+                timestamp=event.timestamp,
+                actor=actor,
+                text=safe_text,
+            )
+        )
     if not any(message.actor == "user" for message in messages):
         raise SessionAuditError(
             "session_has_no_user_requests",
@@ -679,7 +692,10 @@ def audit_sessions(
             "agent budget must be greater than 0 and at most 100 USD",
         )
     root = resolve_workspace(workspace)
-    traces = [parse_session(source, agent=agent) for source in sources]
+    traces = [
+        parse_session(source, agent=agent, purpose="requirements")
+        for source in sources
+    ]
     for trace in traces:
         try:
             trace.source_path.resolve(strict=True).relative_to(root)

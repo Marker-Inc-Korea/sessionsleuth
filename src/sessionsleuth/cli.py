@@ -36,7 +36,7 @@ from .delegation import (
     render_review_text,
     review_goal,
 )
-from .discovery import latest_session
+from .discovery import current_codex_session, latest_session
 from .doctor import render_doctor_text, run_doctor
 from .gate_policy import (
     load_policy,
@@ -210,8 +210,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     audit_session.add_argument(
         "source",
-        nargs="+",
+        nargs="*",
         help="ordered Claude Code or Codex JSONL artifacts",
+    )
+    audit_session.add_argument(
+        "--current",
+        action="store_true",
+        help="use the exact active Codex artifact identified by CODEX_THREAD_ID",
     )
     audit_session.add_argument(
         "--workspace",
@@ -660,10 +665,23 @@ def _inbox(args: argparse.Namespace) -> int:
 
 
 def _audit_session(args: argparse.Namespace) -> int:
+    if args.current and args.source:
+        raise ValueError("provide session paths or --current, not both")
+    sources = list(args.source)
+    agent = args.agent
+    if args.current:
+        if agent not in {"auto", "codex"}:
+            raise ValueError("--current supports only the Codex session parser")
+        candidate = current_codex_session()
+        sources = [candidate.path]
+        if agent == "auto":
+            agent = "codex"
+    if not sources:
+        raise ValueError("provide at least one session path or --current")
     audit = audit_sessions(
         args.workspace,
-        args.source,
-        agent=args.agent,
+        sources,
+        agent=agent,
         extractor=args.extractor,
         reviewer=args.reviewer,
         extractor_model=args.extractor_model,

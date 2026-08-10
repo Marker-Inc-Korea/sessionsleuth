@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -15,6 +14,7 @@ from .base import (
     content_text,
     make_event,
     message_summary,
+    parser_coverage,
     result_status,
     safe_identifier,
     safe_nonnegative_int,
@@ -22,13 +22,48 @@ from .base import (
 )
 
 _SUPPORTED_OUTER_TYPES = frozenset(
-    {"event_msg", "response_item", "session_meta", "turn_context", "world_state"}
+    {
+        "compacted",
+        "event_msg",
+        "response_item",
+        "session_meta",
+        "turn_context",
+        "world_state",
+    }
 )
 _SUPPORTED_EVENT_TYPES = frozenset(
-    {"agent_message", "task_complete", "task_started", "token_count", "user_message"}
+    {
+        "agent_message",
+        "context_compacted",
+        "patch_apply_end",
+        "task_complete",
+        "task_started",
+        "thread_goal_updated",
+        "thread_rolled_back",
+        "thread_settings_applied",
+        "token_count",
+        "turn_aborted",
+        "user_message",
+        "web_search_end",
+    }
 )
 _SUPPORTED_RESPONSE_TYPES = frozenset(
-    {"function_call", "function_call_output", "message", "reasoning"}
+    {
+        "custom_tool_call",
+        "custom_tool_call_output",
+        "function_call",
+        "function_call_output",
+        "message",
+        "reasoning",
+        "tool_search_call",
+        "tool_search_output",
+        "web_search_call",
+    }
+)
+_SUPPORTED_SIGNATURES = frozenset(
+    {"compacted", "session_meta", "turn_context", "world_state"}
+    | {f"event_msg:{item}" for item in _SUPPORTED_EVENT_TYPES}
+    | {f"response_item:{item}" for item in _SUPPORTED_RESPONSE_TYPES}
 )
 _TOKEN_KEYS = (
     "cached_input_tokens",
@@ -77,8 +112,9 @@ class CodexParser:
         model: str | None = None
         sequence = 0
         seen_messages: set[tuple[str, str, str]] = set()
-        recognized_lines: set[int] = set()
-        unsupported_types: Counter[str] = Counter()
+        has_authoritative_user_messages = (
+            acquired.record_type_counts.get("event_msg:user_message", 0) > 0
+        )
 
         def emit(
             record: JsonlRecord,
@@ -149,14 +185,30 @@ class CodexParser:
             record_type = value.get("type")
             payload = value.get("payload")
             if record_type not in _SUPPORTED_OUTER_TYPES:
-                unsupported_types[str(record_type or "<missing>")] += 1
                 continue
             if not isinstance(payload, Mapping):
-                unsupported_types[f"{record_type}:invalid-payload"] += 1
+                continue
+
+            if record_type == "compacted":
+                emit(
+                    record,
+                    subindex=1,
+                    timestamp=timestamp,
+                    kind="system",
+                    actor="system",
+                    name="context_compacted",
+                    status="observed",
+                    content="",
+                    summary="Codex context compaction observed; replacement history omitted",
+                    metadata={
+                        "window_number": safe_nonnegative_int(
+                            payload.get("window_number")
+                        )
+                    },
+                )
                 continue
 
             if record_type == "session_meta":
-                recognized_lines.add(record.line_number)
                 session_id = session_id or payload.get("session_id") or payload.get("id")
                 candidate_cwd = payload.get("cwd")
                 if cwd is None and isinstance(candidate_cwd, str):
@@ -186,7 +238,6 @@ class CodexParser:
                 continue
 
             if record_type == "turn_context":
-                recognized_lines.add(record.line_number)
                 candidate_model = payload.get("model")
                 if isinstance(candidate_model, str):
                     model = candidate_model
@@ -218,7 +269,6 @@ class CodexParser:
                 continue
 
             if record_type == "world_state":
-                recognized_lines.add(record.line_number)
                 full = payload.get("full")
                 emit(
                     record,
@@ -237,9 +287,7 @@ class CodexParser:
             payload_type = payload.get("type")
             if record_type == "event_msg":
                 if payload_type not in _SUPPORTED_EVENT_TYPES:
-                    unsupported_types[f"event_msg:{payload_type or '<missing>'}"] += 1
                     continue
-                recognized_lines.add(record.line_number)
                 if payload_type == "user_message":
                     text = content_text(payload.get("message") or payload.get("text_elements"))
                     emit_message(
@@ -300,17 +348,116 @@ class CodexParser:
                             "model_context_window": safe_nonnegative_int(context_window),
                         },
                     )
+                elif payload_type == "patch_apply_end":
+                    success = payload.get("success")
+                    patch_output = {
+                        "stdout": payload.get("stdout"),
+                        "stderr": payload.get("stderr"),
+                        "success": success,
+                    }
+                    status = result_status(
+                        patch_output,
+                        explicit_error=success is False,
+                    )
+                    emit(
+                        record,
+                        subindex=1,
+                        timestamp=timestamp,
+                        kind="tool_result",
+                        actor="tool",
+                        name="patch_apply",
+                        status=status,
+                        content=patch_output,
+                        summary=f"Patch application result: {status}",
+                        call_id=payload.get("call_id"),
+                        private={"result": patch_output},
+                    )
+                elif payload_type == "web_search_end":
+                    search_output = {
+                        "action": payload.get("action"),
+                        "query": payload.get("query"),
+                    }
+                    emit(
+                        record,
+                        subindex=1,
+                        timestamp=timestamp,
+                        kind="tool_result",
+                        actor="tool",
+                        name="web_search",
+                        status="ok",
+                        content=search_output,
+                        summary="Web search result observed; query and result omitted",
+                        call_id=payload.get("call_id"),
+                        private={"result": search_output},
+                    )
+                elif payload_type == "thread_settings_applied":
+                    settings = payload.get("thread_settings")
+                    settings_mapping = settings if isinstance(settings, Mapping) else {}
+                    candidate_model = settings_mapping.get("model")
+                    if isinstance(candidate_model, str):
+                        model = candidate_model
+                    emit(
+                        record,
+                        subindex=1,
+                        timestamp=timestamp,
+                        kind="configuration",
+                        actor="system",
+                        name="thread_settings_applied",
+                        status="observed",
+                        content="",
+                        summary="Codex thread settings applied; sensitive settings omitted",
+                        metadata={
+                            "model": safe_preview(str(candidate_model), limit=120)
+                            if candidate_model is not None
+                            else None,
+                            "approval_policy": safe_preview(
+                                str(settings_mapping.get("approval_policy") or "unknown"),
+                                limit=80,
+                            ),
+                        },
+                    )
+                elif payload_type in {
+                    "context_compacted",
+                    "thread_goal_updated",
+                    "thread_rolled_back",
+                }:
+                    emit(
+                        record,
+                        subindex=1,
+                        timestamp=timestamp,
+                        kind="system",
+                        actor="system",
+                        name=str(payload_type),
+                        status="observed",
+                        content="",
+                        summary=f"Codex {str(payload_type).replace('_', ' ')} observed",
+                    )
+                elif payload_type == "turn_aborted":
+                    emit(
+                        record,
+                        subindex=1,
+                        timestamp=timestamp,
+                        kind="system",
+                        actor="system",
+                        name="turn_aborted",
+                        status="error",
+                        content=payload.get("reason") or "",
+                        summary="Codex turn aborted",
+                    )
                 continue
 
             if record_type != "response_item":
                 continue
             if payload_type not in _SUPPORTED_RESPONSE_TYPES:
-                unsupported_types[f"response_item:{payload_type or '<missing>'}"] += 1
                 continue
-            recognized_lines.add(record.line_number)
-            if payload_type == "function_call":
+            if payload_type in {"function_call", "custom_tool_call"}:
                 name = str(payload.get("name") or "unknown_tool")
-                arguments = argument_mapping(payload.get("arguments"))
+                raw_arguments = (
+                    payload.get("arguments")
+                    if payload_type == "function_call"
+                    else payload.get("input")
+                )
+                arguments = argument_mapping(raw_arguments)
                 summary, metadata = tool_summary(name, arguments, workspace=cwd)
                 emit(
                     record,
@@ -326,22 +473,35 @@ class CodexParser:
                     metadata=metadata,
                     private={"arguments": arguments, "cwd": cwd},
                 )
-            elif payload_type == "function_call_output":
-                output = payload.get("output")
-                status = result_status(output)
-                text = content_text(output)
+            elif payload_type in {
+                "function_call_output",
+                "custom_tool_call_output",
+                "tool_search_output",
+            }:
+                tool_output = (
+                    payload.get("tools")
+                    if payload_type == "tool_search_output"
+                    else payload.get("output")
+                )
+                explicit_error = str(payload.get("status") or "").casefold() in {
+                    "error",
+                    "failed",
+                    "failure",
+                }
+                status = result_status(tool_output, explicit_error=explicit_error)
+                text = content_text(tool_output)
                 emit(
                     record,
                     subindex=1,
                     timestamp=timestamp,
                     kind="tool_result",
                     actor="tool",
-                    name="function_call_output",
+                    name=str(payload_type),
                     status=status,
-                    content=output,
+                    content=tool_output,
                     summary=f"Tool result: {status} ({len(text.encode('utf-8'))} bytes)",
                     call_id=payload.get("call_id"),
-                    private={"result": output},
+                    private={"result": tool_output},
                 )
             elif payload_type == "message":
                 role = payload.get("role")
@@ -359,6 +519,11 @@ class CodexParser:
                         summary=f"Codex {safe_role} message content intentionally omitted",
                         metadata={"role": safe_role},
                     )
+                    continue
+                if role == "user" and has_authoritative_user_messages:
+                    # Current Codex writes environment and instruction envelopes as
+                    # response-item user messages. event_msg:user_message is the
+                    # authoritative human-input stream when it is available.
                     continue
                 content = payload.get("content")
                 text = content_text(content)
@@ -389,7 +554,54 @@ class CodexParser:
                     summary="Codex reasoning content intentionally omitted",
                     metadata={"summary_parts": count},
                 )
+            elif payload_type == "tool_search_call":
+                arguments = argument_mapping(payload.get("arguments"))
+                summary, metadata = tool_summary(
+                    "tool_search",
+                    arguments,
+                    workspace=cwd,
+                )
+                emit(
+                    record,
+                    subindex=1,
+                    timestamp=timestamp,
+                    kind="tool_call",
+                    actor="assistant",
+                    name="tool_search",
+                    status="requested",
+                    content=arguments,
+                    summary=summary,
+                    call_id=payload.get("call_id") or payload.get("id"),
+                    metadata=metadata,
+                    private={"arguments": arguments, "cwd": cwd},
+                )
+            elif payload_type == "web_search_call":
+                action = payload.get("action")
+                arguments = dict(action) if isinstance(action, Mapping) else {}
+                summary, metadata = tool_summary(
+                    "web_search",
+                    arguments,
+                    workspace=cwd,
+                )
+                emit(
+                    record,
+                    subindex=1,
+                    timestamp=timestamp,
+                    kind="tool_call",
+                    actor="assistant",
+                    name="web_search",
+                    status="requested",
+                    content=arguments,
+                    summary=summary,
+                    call_id=payload.get("call_id") or payload.get("id"),
+                    metadata=metadata,
+                    private={"arguments": arguments, "cwd": cwd},
+                )
 
+        recognized_records, unsupported_types = parser_coverage(
+            acquired,
+            _SUPPORTED_SIGNATURES,
+        )
         return build_trace(
             acquired=acquired,
             agent=self.agent,
@@ -398,6 +610,6 @@ class CodexParser:
             agent_version=version,
             model=model,
             events=events,
-            recognized_records=len(recognized_lines),
+            recognized_records=recognized_records,
             unsupported_record_types=unsupported_types,
         )

@@ -288,6 +288,42 @@ def test_audit_session_cli_uses_separate_workspace_and_source(
     assert "[ACTIVE / PASS] R2" in output
 
 
+def test_audit_session_cli_resolves_current_codex_thread(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = _workspace(tmp_path)
+    thread_id = "019fe9ad-d1e1-7992-a253-181d2b8b7c9a"
+    session_root = tmp_path / "codex-home" / "sessions" / "2026" / "08" / "10"
+    session_root.mkdir(parents=True)
+    source = _session(session_root / f"rollout-now-{thread_id}.jsonl")
+    state = tmp_path / "state"
+    _, counter = _configure_fake_codex(tmp_path, monkeypatch)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("CODEX_THREAD_ID", thread_id)
+
+    exit_code = main(
+        [
+            "audit-session",
+            "--current",
+            "--workspace",
+            str(workspace),
+            "--extractor",
+            "codex",
+            "--reviewer",
+            "codex",
+            "--timeout",
+            "30",
+            "--state-dir",
+            str(state),
+        ]
+    )
+
+    assert exit_code == EXIT_OK
+    assert source.exists()
+    assert counter.read_text(encoding="utf-8") == "2"
+
+
 def test_auto_uses_same_agent_extractor_and_cross_vendor_reviewer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

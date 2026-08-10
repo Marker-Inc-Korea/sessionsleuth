@@ -229,3 +229,151 @@ def test_untrusted_numeric_metadata_is_not_exported(tmp_path: Path) -> None:
 
     assert completion.metadata["duration_ms"] is None
     assert secret not in public
+
+
+def test_current_codex_record_families_are_fully_recognized(tmp_path: Path) -> None:
+    source = tmp_path / "current-codex.jsonl"
+    rows = [
+        {
+            "timestamp": "2026-08-10T00:00:00Z",
+            "type": "session_meta",
+            "payload": {"id": "current", "cwd": "/work/demo"},
+        },
+        {
+            "timestamp": "2026-08-10T00:00:01Z",
+            "type": "event_msg",
+            "payload": {"type": "user_message", "message": "real request"},
+        },
+        {
+            "timestamp": "2026-08-10T00:00:02Z",
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "<environment_context>"}],
+            },
+        },
+        {
+            "timestamp": "2026-08-10T00:00:03Z",
+            "type": "response_item",
+            "payload": {
+                "type": "custom_tool_call",
+                "name": "exec",
+                "input": '{"cmd":"pytest"}',
+                "call_id": "call-1",
+            },
+        },
+        {
+            "timestamp": "2026-08-10T00:00:04Z",
+            "type": "response_item",
+            "payload": {
+                "type": "custom_tool_call_output",
+                "output": '{"exit_code":0}',
+                "call_id": "call-1",
+            },
+        },
+        {
+            "timestamp": "2026-08-10T00:00:05Z",
+            "type": "event_msg",
+            "payload": {"type": "context_compacted"},
+        },
+        {
+            "timestamp": "2026-08-10T00:00:06Z",
+            "type": "compacted",
+            "payload": {"window_number": 2, "replacement_history": []},
+        },
+        {
+            "timestamp": "2026-08-10T00:00:07Z",
+            "type": "event_msg",
+            "payload": {"type": "thread_settings_applied", "thread_settings": {}},
+        },
+        {
+            "timestamp": "2026-08-10T00:00:08Z",
+            "type": "response_item",
+            "payload": {
+                "type": "tool_search_call",
+                "arguments": {"query": "synthetic tool"},
+                "call_id": "call-search",
+            },
+        },
+        {
+            "timestamp": "2026-08-10T00:00:09Z",
+            "type": "response_item",
+            "payload": {
+                "type": "tool_search_output",
+                "tools": [{"name": "synthetic_tool"}],
+                "call_id": "call-search",
+                "status": "completed",
+            },
+        },
+    ]
+    source.write_text(
+        "".join(json.dumps(row) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+
+    trace = parse_session(source)
+
+    assert trace.completeness == "complete"
+    assert trace.recognized_records == trace.valid_source_records == len(rows)
+    user_messages = [event for event in trace.events if event.actor == "user"]
+    assert len(user_messages) == 1
+    assert user_messages[0].private["text"] == "real request"
+    assert {event.kind for event in trace.events} >= {"tool_call", "tool_result"}
+    tool_search_result = next(
+        event for event in trace.events if event.name == "tool_search_output"
+    )
+    assert tool_search_result.content_bytes > 0
+
+
+def test_requirement_parse_filters_tools_but_preserves_coverage(tmp_path: Path) -> None:
+    source = tmp_path / "audit-profile.jsonl"
+    rows = [
+        {"type": "session_meta", "payload": {"id": "audit-profile"}},
+        {
+            "type": "event_msg",
+            "payload": {"type": "user_message", "message": "build it"},
+        },
+        *[
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "exec_command",
+                    "arguments": '{"cmd":"true"}',
+                    "call_id": f"call-{index}",
+                },
+            }
+            for index in range(100)
+        ],
+    ]
+    source.write_text(
+        "".join(json.dumps(row) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+
+    trace = parse_session(source, purpose="requirements")
+
+    assert trace.completeness == "complete"
+    assert trace.recognized_records == trace.valid_source_records == len(rows)
+    assert [event.kind for event in trace.events] == ["configuration", "message"]
+
+
+def test_codex_invalid_metadata_payload_is_not_counted_as_supported(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "invalid-payload.jsonl"
+    rows = [
+        {"type": "session_meta", "payload": {"id": "partial"}},
+        {"type": "session_meta", "payload": "invalid"},
+    ]
+    source.write_text(
+        "".join(json.dumps(row) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+
+    trace = parse_session(source, agent="codex")
+
+    assert trace.completeness == "partial"
+    assert trace.recognized_records == 1
+    assert trace.unsupported_record_types == {"session_meta:<invalid-payload>": 1}

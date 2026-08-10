@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -14,6 +13,7 @@ from .base import (
     content_text,
     make_event,
     message_summary,
+    parser_coverage,
     result_status,
     safe_nonnegative_int,
     tool_summary,
@@ -63,8 +63,6 @@ class ClaudeCodeParser:
         version: str | None = None
         model: str | None = None
         sequence = 0
-        recognized_lines: set[int] = set()
-        unsupported_types: Counter[str] = Counter()
 
         def emit(
             record: JsonlRecord,
@@ -114,9 +112,7 @@ class ClaudeCodeParser:
             record_type = value.get("type")
             message = value.get("message")
             if record_type not in _SUPPORTED_RECORD_TYPES:
-                unsupported_types[str(record_type or "<missing>")] += 1
                 continue
-            recognized_lines.add(record.line_number)
 
             if record_type in {"assistant", "user"} and isinstance(message, Mapping):
                 candidate_model = message.get("model")
@@ -296,6 +292,10 @@ class ClaudeCodeParser:
                 # These mirror message-derived metadata and can contain prompt text.
                 continue
 
+        recognized_records, unsupported_types = parser_coverage(
+            acquired,
+            _SUPPORTED_RECORD_TYPES,
+        )
         return build_trace(
             acquired=acquired,
             agent=self.agent,
@@ -304,6 +304,6 @@ class ClaudeCodeParser:
             agent_version=version,
             model=model,
             events=events,
-            recognized_records=len(recognized_lines),
+            recognized_records=recognized_records,
             unsupported_record_types=unsupported_types,
         )

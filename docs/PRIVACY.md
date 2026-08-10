@@ -62,6 +62,12 @@ shape, and equality-preserving SHA-256 values remain in the report.
 Treat every report as confidential until an analyst reviews it. Do not publish
 real reports as GitHub issues or test fixtures.
 
+`sessionsleuth doctor` warns when the newest inspected session artifact is
+world-readable. SessionSleuth does not change upstream agent-log permissions.
+Restrict the agent home and artifact permissions under the host's operating
+policy. Permission bits cannot isolate people who intentionally share the same
+Unix UID; separate OS identities are required for that trust boundary.
+
 Gate state is more minimized than the forensic report. It does not retain
 redacted previews, raw session IDs, transcript paths, commands, file paths,
 prompts, or outputs. Workspace and session directories use domain-separated

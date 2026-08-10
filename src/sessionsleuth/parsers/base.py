@@ -240,6 +240,22 @@ def workspace_fields(cwd: str | None) -> tuple[str | None, str | None]:
     return safe_preview(name, limit=80), sha256_text(path.as_posix())
 
 
+def parser_coverage(
+    acquired: AcquiredJsonl,
+    supported_signatures: set[str] | frozenset[str],
+) -> tuple[int, Counter[str]]:
+    """Calculate coverage over all valid records, including filtered acquisition."""
+
+    unsupported: Counter[str] = Counter()
+    recognized = 0
+    for signature, count in acquired.record_type_counts.items():
+        if signature in supported_signatures:
+            recognized += count
+        else:
+            unsupported[signature] += count
+    return recognized, unsupported
+
+
 def build_trace(
     *,
     acquired: AcquiredJsonl,
@@ -281,7 +297,7 @@ def build_trace(
         agent_version=safe_preview(agent_version, limit=80) if agent_version else None,
         model=safe_preview(model, limit=120) if model else None,
         completeness="complete" if not warnings else "partial",
-        valid_source_records=len(acquired.records),
+        valid_source_records=acquired.valid_record_count,
         recognized_records=recognized_records,
         unsupported_record_types=dict(normalized_unsupported),
         events=chained,

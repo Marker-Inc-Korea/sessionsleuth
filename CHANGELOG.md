@@ -5,6 +5,40 @@ versioning and the structure of Keep a Changelog.
 
 ## Unreleased
 
+## 0.7.0 - 2026-08-10
+
+### Added
+
+- `audit-session --current` resolves the exact active Codex artifact from
+  `CODEX_THREAD_ID` without guessing from the globally newest file.
+- Audit-oriented bounded acquisition hashes every source byte and classifies
+  every valid record while retaining only requirement-bearing messages. This
+  supports logs up to 512 MiB and 500,000 records with a 20,000-record retained
+  evidence bound.
+- Current Codex record adapters for custom tool calls, tool search, web search,
+  patch results, context compaction, thread settings, rollback, and abort events.
+
+### Changed
+
+- Session extraction keeps every authoritative user request but only the two
+  most recent assistant messages before each request, preventing long commentary
+  streams from exhausting the prompt bound.
+- Codex `event_msg:user_message` is authoritative when present; response-item
+  environment and instruction envelopes are no longer misclassified as human
+  requests.
+- `doctor` uses the bounded audit acquisition profile, reports warning counts,
+  warns on world-readable session artifacts, and can schema-check long current
+  sessions without building a full timeline.
+
+### Validation
+
+- A 197 MiB, 132,544-valid-record Codex 0.144.6 artifact was classified at
+  100% known-schema coverage in 2.7 seconds with about 63 MiB maximum RSS; 26
+  malformed source lines remained visible and correctly made it partial.
+- A real authenticated Codex-to-Codex audit over a non-Git fixture first
+  returned `indeterminate` for an unprovable provenance constraint, then passed
+  both final-state requirements after that constraint was removed.
+
 ## 0.6.0 - 2026-08-10
 
 ### Added

@@ -75,10 +75,18 @@ one. The first fresh agent reconstructs the requirement history; a second fresh
 read-only agent verifies the active requirements:
 
 ```bash
+sessionsleuth audit-session --current --workspace /path/to/project
+
+# From a normal shell without CODEX_THREAD_ID, provide the exact artifact.
 sessionsleuth audit-session ~/.codex/sessions/SESSION.jsonl \
   --workspace /path/to/project
 sessionsleuth inbox
 ```
+
+`--current` is intentionally Codex-only and works when SessionSleuth is invoked
+from the active Codex process, including the bundled Skill. It matches the exact
+`CODEX_THREAD_ID`; it never guesses from the globally newest log. In a separate
+terminal, or for Claude Code, provide explicit artifact paths.
 
 For work continued across sessions, pass artifacts in earliest-to-latest order.
 Partial parser coverage, low-confidence active items, or workspace mutation
@@ -86,6 +94,7 @@ forces `indeterminate` even if the reviewer says `pass`. Material goal ambiguity
 is passed to the semantic reviewer as an explicit constraint and remains visible
 in the receipt.
 See [Session Requirement Audit](docs/SESSION_AUDIT.md).
+For a copy-paste Korean walkthrough, see [TRY_IT_NOW.ko.txt](TRY_IT_NOW.ko.txt).
 
 When the goal is already explicit, run an independent completion review. `auto`
 detects the current worker environment and prefers the other installed agent;

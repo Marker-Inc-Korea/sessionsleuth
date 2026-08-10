@@ -49,6 +49,14 @@ The release gate covers:
 - two-process session audit over a separate non-Git workspace, including
   superseded-to-active requirement links, source-message provenance, active
   criterion mapping, private persistence, CLI output, and JSON Schema validation;
+- exact `CODEX_THREAD_ID` current-session selection, missing/ambiguous selection
+  failures, and no fallback to globally newest shared-account artifacts;
+- audit-profile acquisition that hashes and classifies all valid source records
+  while retaining a bounded requirement-bearing subset, with full-coverage
+  accounting for filtered tool records;
+- current Codex custom-tool, tool-search, web-search, patch, compaction, and
+  thread event families, plus rejection of response-item environment envelopes
+  as human requests when authoritative user events are available;
 - pre-extraction secret and Korean-phone redaction, invalid requirement evidence
   rejection before goal creation, and forced indeterminate when an otherwise
   passing model receives a partially parsed source;
@@ -67,9 +75,9 @@ The release gate covers:
 - schema-only smoke tests against locally observed Claude Code and Codex
   artifacts without committing or printing their content.
 
-`doctor` reports an artifact that exceeds the configured acquisition bound as
-a warning, not a parser failure. It does not bypass the bound or ingest that
-artifact.
+`doctor` uses the bounded audit profile rather than constructing a complete
+forensic timeline. A source beyond that profile's 512 MiB or 500,000-record
+limits remains a warning, not a parser failure. It does not bypass those bounds.
 
 Native hook compatibility is a separate release dimension from transcript
 parsing. Contract fixtures verify deterministic normalization. Before a hook
@@ -121,7 +129,8 @@ The initial release does not claim:
   path or repository prompt injection;
 - proof that cross-vendor review errors are statistically independent;
 - live-account Codex and Claude review qualification in CI; regression tests use
-  controlled fake executables and real review remains an explicit dogfood step;
+  controlled fake executables, while local real-account runs remain explicit
+  dogfood rather than deterministic CI evidence;
 - independently labeled requirement-recovery recall, supersession accuracy,
   ambiguity calibration, or multi-session ordering accuracy on a representative
   real developer cohort.
@@ -146,6 +155,22 @@ and tightening the historian contract, a final live historian run produced nine
 grouped high-confidence requirements, three non-material uncertainties, and no
 material uncertainty. This is one prompt-calibration case, not a recall or
 accuracy estimate.
+
+The 0.7.0 qualification also parsed one active 197 MiB Codex 0.144.6 artifact
+containing 132,544 valid records. Audit-profile acquisition completed in 2.7
+seconds at approximately 63 MiB maximum RSS and classified every valid record
+into a supported family. Twenty-six malformed JSON source lines remained
+visible, so the trace correctly stayed partial despite 100% coverage of valid
+records. The bounded message selector retained 164 user messages and 311 nearby
+assistant-context messages in a 627,099-byte extraction prompt.
+
+A separate real authenticated Codex-to-Codex non-Git audit exercised both fresh
+processes. The first run passed two final-state criteria and returned
+`indeterminate` only for an out-of-workspace provenance constraint that a
+filesystem final-state snapshot cannot prove. After removing that deliberately
+unverifiable constraint, the second run passed both active requirements with an
+unchanged workspace digest. These runs establish adapter operability and useful
+fail-closed behavior, not representative semantic accuracy.
 
 For that reason, forensic mode is deployable for evidence extraction and
 triage. Gate mode is deployable as an advisory or repository-owned mechanical
