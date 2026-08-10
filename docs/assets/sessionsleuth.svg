@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-labelledby="title desc">
+  <title id="title">SessionSleuth</title>
+  <desc id="desc">A magnifying lens crossing a chained event timeline.</desc>
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7f1e2"/>
+      <stop offset="1" stop-color="#dfd7c3"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="240" rx="48" fill="#12312d"/>
+  <path d="M24 62h192M24 178h192" stroke="#3f6b63" stroke-width="2"/>
+  <circle cx="101" cy="106" r="58" fill="url(#paper)" stroke="#0d6b61" stroke-width="10"/>
+  <path d="m144 151 54 54" stroke="#d18b22" stroke-width="18" stroke-linecap="round"/>
+  <path d="M57 91h88M57 109h88M57 127h61" stroke="#9a9d8c" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="72" cy="91" r="8" fill="#b43b2f"/>
+  <circle cx="108" cy="109" r="8" fill="#d18b22"/>
+  <circle cx="132" cy="127" r="8" fill="#0d6b61"/>
+  <path d="M72 91c18 0 18 18 36 18s6 18 24 18" fill="none" stroke="#18201e" stroke-width="3" stroke-dasharray="4 5"/>
+</svg>

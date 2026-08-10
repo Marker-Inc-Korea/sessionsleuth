@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:delegation-review:v1",
+  "title": "SessionSleuth Delegation Review v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "review_id",
+    "goal_id",
+    "created_at",
+    "goal_sha256",
+    "verdict",
+    "model_verdict",
+    "summary",
+    "criteria",
+    "risks",
+    "recommended_actions",
+    "reason_codes",
+    "reviewer",
+    "confidence",
+    "workspace",
+    "receipt_sha256"
+  ],
+  "properties": {
+    "schema": {"const": "sessionsleuth.delegation-review.v1"},
+    "review_id": {"type": "string", "pattern": "^[0-9a-f-]{36}$"},
+    "goal_id": {"type": "string", "pattern": "^[0-9a-f-]{36}$"},
+    "created_at": {"type": "string"},
+    "goal_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "verdict": {"enum": ["pass", "fail", "indeterminate"]},
+    "model_verdict": {"enum": ["pass", "fail", "indeterminate"]},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "criteria": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "verdict", "reason", "evidence"],
+        "properties": {
+          "id": {"type": "string", "maxLength": 32},
+          "verdict": {"enum": ["pass", "fail", "indeterminate"]},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "evidence": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {"type": "string", "minLength": 1, "maxLength": 1000}
+          }
+        }
+      }
+    },
+    "risks": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"type": "string", "minLength": 1, "maxLength": 1000}
+    },
+    "recommended_actions": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"type": "string", "minLength": 1, "maxLength": 1000}
+    },
+    "reason_codes": {"type": "array", "items": {"type": "string"}},
+    "reviewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agent", "model", "fresh_context", "read_only", "cross_vendor"],
+      "properties": {
+        "agent": {"enum": ["codex", "claude-code"]},
+        "model": {"type": ["string", "null"]},
+        "fresh_context": {"const": true},
+        "read_only": {"const": true},
+        "cross_vendor": {"type": "boolean"}
+      }
+    },
+    "confidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "criteria_source",
+        "semantic_verdict_is_ground_truth",
+        "mechanical_gate_evidence"
+      ],
+      "properties": {
+        "criteria_source": {"enum": ["explicit", "goal-only"]},
+        "semantic_verdict_is_ground_truth": {"const": false},
+        "mechanical_gate_evidence": {"type": "object"}
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "git_head",
+        "before",
+        "after",
+        "unchanged_during_review",
+        "mutation_monitor"
+      ],
+      "properties": {
+        "git_head": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
+        "before": {"$ref": "#/$defs/workspaceSnapshot"},
+        "after": {"$ref": "#/$defs/workspaceSnapshot"},
+        "unchanged_during_review": {"type": "boolean"},
+        "mutation_monitor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["available", "changed", "watched_directories", "reason"],
+          "properties": {
+            "available": {"type": "boolean"},
+            "changed": {"type": "boolean"},
+            "watched_directories": {"type": "integer", "minimum": 0},
+            "reason": {"type": ["string", "null"]}
+          }
+        }
+      }
+    },
+    "receipt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  },
+  "$defs": {
+    "workspaceSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sha256", "complete", "changed_entries"],
+      "properties": {
+        "kind": {"type": "string"},
+        "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "complete": {"type": "boolean"},
+        "changed_entries": {"type": ["integer", "null"], "minimum": 0}
+      }
+    }
+  }
+}

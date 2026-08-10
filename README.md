@@ -1,0 +1,370 @@
+<div align="center">
+  <img src="docs/assets/sessionsleuth.svg" width="150" alt="SessionSleuth mark">
+  <h1>SessionSleuth</h1>
+  <p><strong>Forensics and independent completion review for AI coding agents.</strong></p>
+  <p>Reconstruct actions. Verify delegated goals. Keep follow-up work visible.</p>
+
+  [![CI](https://github.com/Marker-Inc-Korea/sessionsleuth/actions/workflows/tests.yml/badge.svg)](https://github.com/Marker-Inc-Korea/sessionsleuth/actions/workflows/tests.yml)
+  [![Status: Research Preview](https://img.shields.io/badge/status-research_preview-b45309)](#project-status)
+  ![Python 3.10-3.14](https://img.shields.io/badge/python-3.10--3.14-0d6b61)
+  [![License: MIT](https://img.shields.io/badge/license-MIT-0d6b61)](LICENSE)
+</div>
+
+---
+
+AI coding agents can edit files, execute commands, access credentials, and call
+network tools. Their local logs are detailed but not incident-ready, and an
+agent can still declare completion after a failed or stale check. SessionSleuth
+addresses these problems through four separate trust paths:
+
+- **Forensic mode** converts existing Claude Code and Codex JSONL artifacts into
+  a content-minimized timeline, deterministic findings, and a verifiable report.
+- **Gate mode** uses native lifecycle hooks to require fresh validation evidence
+  after the final relevant change before the agent can stop.
+- **Delegation review** records what was assigned, launches a fresh read-only
+  Codex or Claude Code reviewer, and keeps failed or indeterminate work in a
+  private follow-up inbox.
+- **Session audit** uses a fresh model to recover active, superseded, and
+  cancelled requirements from existing conversations, then sends only the
+  active set to a separate fresh workspace reviewer.
+
+Forensic and gate modes require no SDK, proxy, model call, cloud account,
+daemon, or telemetry backend. Delegation review and session audit are explicit
+commands that use already installed and authenticated agent CLIs. Their
+providers may receive redacted conversation text, the reconstructed goal,
+bounded workspace evidence, and files inspected by read-only tools. Gate mode
+is optional and requires explicit local setup.
+
+## What It Delivers
+
+| Capability | Operational behavior |
+|---|---|
+| Post-session acquisition | Reads regular, non-symlink Claude Code and Codex artifacts with file, line, and record bounds |
+| Normalized timeline | Correlates messages, tool calls, results, configuration, status, and source-record evidence |
+| Security review | Flags destructive commands, credential paths, workspace escapes, injection candidates, and suspicious data-flow sequences |
+| Reliability review | Detects missing validation, unsupported completion claims, failed retries, ambiguous or unpaired calls, and partial acquisition |
+| Independent goal review | Evaluates explicit completion criteria for a bounded Git or non-Git workspace in a fresh Codex or Claude Code context |
+| Conversation-to-work audit | Recovers cited requirements from ordered session artifacts and verifies the active set without asking the user to rewrite the goal |
+| Delegation inbox | Keeps verified, failed, indeterminate, and pending goals visible across agent sessions |
+| Native completion gate | Connects directly to Claude Code and Codex `Stop` and tool-result hooks without asking the model to judge itself |
+| State-bound evidence | Binds Git checks to HEAD and diff content; review can instead bind a bounded non-Git final-state filesystem digest |
+| Policy change replay | Recalculates mode and retry outcomes over bounded private ledger cohorts without reconstructing omitted paths or commands |
+| Bounded correction | Returns an actionable continuation reason, limits automatic retries, and records `NEEDS_REVIEW` instead of looping forever |
+| Privacy controls | Omits raw messages, reasoning, and tool results; redacts likely secrets, Korean RRN, phone numbers, email, and home paths |
+| Integrity receipts | Chains normalized forensic and gate events, hashes report bodies, verifies source SHA-256, and optionally applies an HMAC seal |
+| Analyst outputs | Writes private-permission JSON, Markdown, and standalone HTML without external assets or JavaScript |
+
+SessionSleuth intentionally does **not** produce one composite quality or risk
+score. It reports observable counts and rule evidence so different sessions are
+not reduced to an unsupported ranking.
+
+## Quick Start
+
+Python 3.10 or newer is required. The runtime has no third-party dependencies.
+
+```bash
+git clone https://github.com/Marker-Inc-Korea/sessionsleuth.git
+cd sessionsleuth
+python -m pip install .
+sessionsleuth doctor
+sessionsleuth inspect --last
+```
+
+Audit an existing conversation and a separate workspace without moving either
+one. The first fresh agent reconstructs the requirement history; a second fresh
+read-only agent verifies the active requirements:
+
+```bash
+sessionsleuth audit-session ~/.codex/sessions/SESSION.jsonl \
+  --workspace /path/to/project
+sessionsleuth inbox
+```
+
+For work continued across sessions, pass artifacts in earliest-to-latest order.
+Partial parser coverage, low-confidence active items, or workspace mutation
+forces `indeterminate` even if the reviewer says `pass`. Material goal ambiguity
+is passed to the semantic reviewer as an explicit constraint and remains visible
+in the receipt.
+See [Session Requirement Audit](docs/SESSION_AUDIT.md).
+
+When the goal is already explicit, run an independent completion review. `auto`
+detects the current worker environment and prefers the other installed agent;
+the reviewer can also be selected explicitly. In `auto` mode, an unavailable
+preferred reviewer falls back once to the other installed CLI and records that
+loss of independence in the receipt.
+
+```bash
+sessionsleuth review \
+  --goal "Add bounded CSV import with duplicate-row rejection" \
+  --criterion "Malformed and oversized input is rejected" \
+  --criterion "Regression tests cover duplicates and valid input"
+sessionsleuth inbox
+```
+
+`review` also works directly in a non-Git directory. It hashes the bounded
+final filesystem state and records `filesystem_final_state_only`; this verifies
+the current outcome but cannot attribute changes to one agent session.
+
+Use `--goal-file` for a longer objective. A goal without `--criterion` remains
+usable, but its receipt is labeled `criteria_source=goal-only`. A non-passing
+review exits with status 1; invocation or contract failures exit with status 2
+and leave the goal pending for a retry with `--goal-id`.
+
+Enable the optional native gate for the current repository. Start in advisory
+mode, inspect normal sessions, then explicitly change the policy to `enforce`:
+
+```bash
+sessionsleuth setup --agent auto --scope project --mode advisory
+sessionsleuth status
+```
+
+`setup` creates a strict `.sessionsleuth/policy.json` when one does not exist
+and merges SessionSleuth handlers into `.claude/settings.json` and/or
+`.codex/hooks.json`. Existing settings are retained and backed up before a real
+change. Restart the agent and review its native hook trust prompt.
+Codex project-local hooks also require the repository directory itself to be
+trusted; bypassing hook trust does not enable config from an untrusted project.
+
+Install an editable development checkout from the workspace root:
+
+```bash
+python -m pip install -e ".[dev]"
+python -m sessionsleuth inspect tests/fixtures/claude_session.jsonl
+```
+
+Write a private report bundle:
+
+```bash
+sessionsleuth inspect --last --output case-2026-001
+```
+
+The new directory is mode `0700`; `report.json`, `report.md`, and
+`report.html` are mode `0600`. Existing paths are never overwritten.
+
+```text
+SessionSleuth forensic summary
+Agent: claude-code
+Session: demo-claude-session
+Completeness: complete
+Parser coverage: 100.0%
+Events: 6
+Findings: 3 (critical=0, high=2, medium=1, low=0, info=0)
+Highest severity: high
+
+[HIGH] REL002 Completion claim lacks supporting validation
+  The assistant made a completion or validation claim after the final change
+  without a successful validation event.
+```
+
+## Common Workflows
+
+Initialize or inspect a gate policy:
+
+```bash
+sessionsleuth policy init --mode enforce
+sessionsleuth policy validate
+sessionsleuth policy audit --show-paths
+sessionsleuth policy audit --fail-on-fallback --format json
+sessionsleuth schema gate-policy
+sessionsleuth schema gate-policy-audit
+sessionsleuth schema gate-receipt
+```
+
+The audit reads only bounded Git-tracked path names. It shows which files map
+to an explicit required check, which are policy-exempt, and which still depend
+on the generic fallback validator. Raw path samples are omitted unless
+`--show-paths` is supplied. Use `--fail-on-fallback` as a CI policy-coverage
+gate; it does not execute the configured checks.
+
+Replay mode and retry-limit changes against the private ledger cohort before
+deployment. A path or command mapping change is reported as `indeterminate`
+rather than reconstructed from hashes:
+
+```bash
+sessionsleuth policy replay --baseline baseline-policy.json \
+  --candidate candidate-policy.json --fail-on-indeterminate
+sessionsleuth schema gate-policy-replay
+```
+
+See [Gate Policy Replay](docs/POLICY_REPLAY.md) for exactness boundaries and
+cohort interpretation.
+
+Review an existing pending goal with a specific provider:
+
+```bash
+sessionsleuth review --goal-id GOAL_ID --reviewer claude
+sessionsleuth review --goal-id GOAL_ID --reviewer codex
+sessionsleuth schema delegation-review
+sessionsleuth schema session-audit
+```
+
+The reviewer runs in a fresh non-persistent context with read-only controls.
+Codex uses an ephemeral read-only sandbox; Claude Code uses safe mode with only
+`Read`, `Glob`, and `Grep`. SessionSleuth snapshots content before and after the
+review and downgrades any result to `indeterminate` if the workspace changed.
+On Linux, sticky filesystem watches also catch change-then-restore activity. A
+platform or workspace where that monitor cannot be established cannot retain
+a semantic `pass` in the current experimental workflow.
+This is an assurance layer, not a claim that one LLM verdict is ground truth.
+See [Independent Delegation Review](docs/DELEGATION_REVIEW.md).
+
+Import CI results only through an explicit repository trust policy. The example
+below uses a shared HMAC key; GitHub repositories can instead pin an artifact
+attestation to an exact signer workflow:
+
+```bash
+sessionsleuth ci trust-init --issuer trusted-ci --kind hmac-sha256 \
+  --repository Marker-Inc-Korea/sessionsleuth --check-id python-tests \
+  --hmac-key-file /secure/session-ci.key
+sessionsleuth ci emit --check python-tests=passed \
+  --hmac-key-file /secure/session-ci.key --output ci-evidence.json
+sessionsleuth ci verify ci-evidence.json --issuer trusted-ci \
+  --hmac-key-file /secure/session-ci.key
+sessionsleuth ci status
+```
+
+CI evidence is accepted only for the same policy and clean Git commit. See
+[Commit-Bound CI Evidence](docs/CI_EVIDENCE.md) for GitHub attestation,
+GitLab, protected-ref, key-management, and threat-model guidance.
+
+Remove only SessionSleuth hook handlers. The policy and private evidence remain
+available for review:
+
+```bash
+sessionsleuth uninstall --agent auto --scope project
+```
+
+Analyze an explicit artifact and fail CI on high-severity evidence:
+
+```bash
+sessionsleuth inspect ~/.codex/sessions/2026/08/05/rollout-example.jsonl \
+  --agent codex --format json --fail-on high
+```
+
+Seal a report. The key must contain at least 32 bytes and use mode `0600` or
+stricter:
+
+```bash
+umask 077
+openssl rand -hex 32 > case.key
+sessionsleuth inspect --last --hmac-key-file case.key --output sealed-case
+sessionsleuth verify sealed-case/report.json --source session.jsonl \
+  --hmac-key-file case.key
+```
+
+Compare evidence deltas without inventing a score:
+
+```bash
+sessionsleuth compare before.json after.json
+```
+
+Inspect machine-readable contracts and rule metadata:
+
+```bash
+sessionsleuth schema report
+sessionsleuth rules --format json
+```
+
+## Supported Sources
+
+| Source | Discovery root | Compatibility |
+|---|---|---|
+| Claude Code | `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects` | `assistant`, `user`, tool blocks, permission modes, system events, snapshots, attachments, queue/title/prompt metadata |
+| Codex CLI | `$CODEX_HOME/sessions` or `~/.codex/sessions` | session metadata, turn context, event messages, function calls/results, messages, token usage, world-state and reasoning markers |
+
+These are local implementation artifacts, not vendor-stable public APIs.
+`sessionsleuth doctor` checks the newest local artifacts against the installed
+adapters. A schema change can require a SessionSleuth update. See
+[Supported Formats](docs/SUPPORTED_FORMATS.md).
+
+## Why The Gate Is Different
+
+The gate is not a model prompt that asks an agent whether its own work is good.
+It is also not a dashboard or a receipt that proves only that a test command ran
+once. Its decision combines:
+
+1. the observed ordering of mutations, failures, and validations;
+2. project policy that maps changed paths to required checks;
+3. a preflight coverage audit that exposes unmapped tracked-file classes;
+4. the current Git state relative to the last observed event;
+5. a private, hash-chained ledger containing no raw prompt, command, or output;
+6. bounded continuation with an explicit manual-review outcome.
+
+A passing receipt means the configured mechanical evidence is fresh enough for
+the recorded state. It does not prove semantic correctness, test quality,
+authorization, or absence of an incident. See [Completion Gate](docs/GATE.md).
+
+## Trust Boundaries
+
+The report is useful evidence, but it is not complete host forensics:
+
+- Local agent logs show what was recorded by the agent, not independent OS,
+  endpoint, shell-history, database, or network telemetry.
+- A `fact` means the pattern exists in the acquired artifact. It does not prove
+  intent, authorization, execution outside the recorded result, or impact.
+- An `inference` is a reviewable relationship, not a causal or maliciousness
+  determination.
+- Digest-only reports detect accidental modification only when the expected
+  digest is trusted separately. HMAC verification requires an external key
+  policy and still does not authenticate the original agent-log producer.
+- Raw message and result bodies are omitted, but bounded redacted command/path
+  previews and operational metadata remain. Review reports before sharing.
+- Native hooks trust the agent's hook payload and the local Git executable.
+  They do not provide OS-level attestation and cannot observe unsupported tool
+  paths or changes made by a compromised process.
+- Delegation review sends the objective and workspace evidence to the selected
+  agent provider under that CLI's account and data policy. Workspace prompt
+  injection can still bias a semantic verdict despite read-only execution.
+- Session audit sends redacted conversation messages to the selected extractor.
+  Evidence-ID validation binds requirements to source records but cannot prove
+  that an LLM interpreted every instruction correctly.
+
+Read [Threat Model](docs/THREAT_MODEL.md), [Privacy](docs/PRIVACY.md), and
+[Rule Reference](docs/RULES.md) before using findings for an incident decision.
+
+## Korean Context
+
+SessionSleuth is not a Korean-language wrapper around an English detector. Its
+core event model is language-independent, while selected analysis and privacy
+controls cover Korean operational evidence, including Korean instruction
+override phrases, completion/validation claims, resident registration numbers,
+and mobile phone formats. The Korean overview is in
+[README.ko.md](docs/README.ko.md).
+
+## Project Status
+
+SessionSleuth is published from its canonical standalone repository as a
+**Research Preview**.
+The forensic CLI, package contracts, report integrity checks, regression
+fixtures, and distribution build are continuously qualified, but the package
+is not currently published to PyPI. Parser and native-hook adapters carry a
+**public beta compatibility** label because upstream local formats and hook
+contracts can change. Delegation review and conversation-to-work audit are
+**experimental workflows** until false-pass, missed-follow-up, latency, and cost
+behavior are measured on a broader developer cohort. None of these labels
+claims that a model verdict, finding, or gate receipt is externally validated
+ground truth.
+
+## Documentation
+
+| Document | Purpose |
+|---|---|
+| [Architecture](docs/ARCHITECTURE.md) | Pipeline, normalized contracts, and extension points |
+| [Completion Gate](docs/GATE.md) | Native setup, policy, verdicts, evidence ledger, and operational limits |
+| [Delegation Review](docs/DELEGATION_REVIEW.md) | Goal contracts, fresh reviewers, inbox workflow, privacy, and confidence boundaries |
+| [Session Audit](docs/SESSION_AUDIT.md) | Requirement recovery, two-agent verification, Skill usage, and trust boundaries |
+| [Korean Product Brief](docs/PRODUCT_BRIEF.ko.md) | Development rationale, user scenario, differentiation, demo, and rollout criteria |
+| [Policy Replay](docs/POLICY_REPLAY.md) | Bounded cohort replay and explicit indeterminate boundaries |
+| [CI Evidence](docs/CI_EVIDENCE.md) | Commit-bound CI trust, verification, receipts, and provider setup |
+| [Rule Reference](docs/RULES.md) | Exact triggers, basis, severity, and known false-positive boundaries |
+| [Validation](docs/VALIDATION.md) | What is tested and what evidence is still missing |
+| [Privacy](docs/PRIVACY.md) | Retained, transformed, and omitted data |
+| [Release](docs/RELEASE.md) | Reproducible build, SBOM, checksums, and publishing |
+| [Security Policy](SECURITY.md) | Supported versions and vulnerability reporting |
+
+Contributions are welcome through [CONTRIBUTING.md](CONTRIBUTING.md). By
+participating, you agree to [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## License
+
+[MIT](LICENSE) Copyright Marker Inc Korea.

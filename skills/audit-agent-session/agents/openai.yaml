@@ -1,0 +1,4 @@
+interface:
+  display_name: "Audit Agent Session"
+  short_description: "Recover and verify coding-session requirements"
+  default_prompt: "Use $audit-agent-session to recover this coding session's requirements and verify the current workspace."

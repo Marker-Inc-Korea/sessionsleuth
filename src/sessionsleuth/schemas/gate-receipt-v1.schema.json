@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:gate-receipt:v1",
+  "title": "SessionSleuth completion-gate receipt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "created_at",
+    "agent",
+    "workspace_sha256",
+    "session_sha256",
+    "verdict",
+    "reason_codes",
+    "missing_check_ids",
+    "policy_sha256",
+    "evidence_cycle_sha256",
+    "retry_count",
+    "evidence",
+    "privacy"
+  ],
+  "properties": {
+    "schema": {"const": "sessionsleuth.gate-receipt.v1"},
+    "created_at": {"type": "string"},
+    "agent": {"enum": ["claude-code", "codex"]},
+    "workspace_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "session_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "verdict": {"enum": ["pass", "advisory", "block", "needs_review"]},
+    "reason_codes": {"type": "array", "items": {"type": "string"}},
+    "missing_check_ids": {"type": "array", "items": {"type": "string"}},
+    "policy_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "evidence_cycle_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "retry_count": {"type": "integer", "minimum": 0},
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mutation_count",
+        "validation_count",
+        "successful_validation_count",
+        "last_mutation_sequence",
+        "validation_evidence_sha256",
+        "security_observation_codes",
+        "state_binding",
+        "ledger_event_count",
+        "ledger_head_sha256",
+        "workspace_state"
+      ],
+      "properties": {
+        "mutation_count": {"type": "integer", "minimum": 0},
+        "validation_count": {"type": "integer", "minimum": 0},
+        "successful_validation_count": {"type": "integer", "minimum": 0},
+        "last_mutation_sequence": {"type": ["integer", "null"], "minimum": 1},
+        "validation_evidence_sha256": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        },
+        "security_observation_codes": {"type": "array", "items": {"type": "string"}},
+        "state_binding": {"enum": ["git-and-ledger", "ledger-only"]},
+        "ledger_event_count": {"type": "integer", "minimum": 1},
+        "ledger_head_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "workspace_state": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "sha256", "complete", "changed_entries"],
+          "properties": {
+            "kind": {"type": "string"},
+            "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+            "complete": {"type": "boolean"},
+            "changed_entries": {"type": ["integer", "null"], "minimum": 0}
+          }
+        }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "raw_prompts_stored",
+        "raw_tool_input_stored",
+        "raw_tool_output_stored",
+        "commands_stored"
+      ],
+      "properties": {
+        "raw_prompts_stored": {"const": false},
+        "raw_tool_input_stored": {"const": false},
+        "raw_tool_output_stored": {"const": false},
+        "commands_stored": {"const": false}
+      }
+    }
+  }
+}

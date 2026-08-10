@@ -1,0 +1,214 @@
+# SessionSleuth 한국어 소개
+
+SessionSleuth는 AI 코딩 에이전트의 로컬 세션을 분석하고, 최신 검증 증거가
+없는 성급한 완료를 제어하며, 맡긴 목표의 독립 검증과 후속조치를 관리하는
+로컬 CLI입니다.
+
+- **포렌식 모드**는 Claude Code와 Codex CLI가 이미 생성한 JSONL을 사후
+  분석 가능한 증거 타임라인으로 변환합니다.
+- **완료 게이트 모드**는 두 에이전트의 네이티브 훅에 연결하여 마지막 관련
+  수정 이후 정책상 필요한 검증이 성공했는지 확인합니다.
+- **위임 작업 검증 모드**는 목표와 완료조건을 private 상태에 기록하고, 새
+  읽기 전용 Codex 또는 Claude Code 세션이 현재 구현을 항목별로 검토하게
+  하며, 미완료 작업을 inbox에 남깁니다.
+- **세션 요구사항 감사 모드**는 기존 대화에서 활성·대체·취소된 요청을 새
+  모델 문맥으로 복원하고, 활성 요청만 별도의 새 reviewer가 작업폴더와
+  대조하게 합니다.
+
+포렌식과 완료 게이트에는 별도 SDK, 프록시, 모델 호출, 클라우드 전송, 데몬이
+필요하지 않습니다. 위임 작업 검증과 세션 감사는 사용자가 명시적으로 실행한
+경우에만 이미 설치·인증된 agent CLI를 호출합니다. 세션 감사에서는 비식별된
+대화와 복원된 목표, 검토 단계에서는 저장소 증거가 provider로 전송될 수
+있습니다. 완료 게이트는 사용자가 명시적으로 설치할 때만 동작합니다.
+
+## 왜 필요한가
+
+코딩 에이전트는 파일 수정, 명령 실행, 네트워크 도구 호출, 자격증명 경로
+접근을 할 수 있습니다. 문제가 생긴 뒤 원본 로그만 보면 다음 질문에
+일관되게 답하기 어렵습니다.
+
+- 어떤 도구를 어떤 순서로 호출했는가?
+- 호출 결과가 성공인지 실패인지 기록되었는가?
+- 마지막 수정 이후 실제 검증이 있었는가?
+- 완료 주장과 기록된 실패가 충돌하지 않는가?
+- 민감 경로 접근 뒤 네트워크 가능 동작이 이어졌는가?
+- 보고서가 생성된 뒤 바뀌지 않았는가?
+- 앞에서 요청했지만 뒤의 대화에 묻힌 작업은 없는가?
+
+SessionSleuth는 이를 정규화하고, 각 탐지 결과에 근거 이벤트 ID를 연결하며,
+사실 기반 탐지와 추론 기반 탐지를 구분합니다.
+
+완료 게이트는 LLM에게 자신의 결과를 다시 평가하라고 요청하지 않습니다.
+수정과 검증의 순서, 프로젝트 정책, 현재 Git 상태, 원문 없는 해시 체인
+원장을 결합하여 판정합니다. 테스트가 과거에 한 번 성공했더라도 이후 코드가
+바뀌면 해당 증거는 다시 필요해집니다.
+
+## 한국 관점의 기능
+
+이벤트와 명령 자체는 언어 독립적으로 처리합니다. 여기에 한국 환경에서
+자주 필요한 다음 처리를 추가합니다.
+
+- 한국어 지시 무시 및 시스템 프롬프트 공개 표현 탐지 후보;
+- 한국어 완료, 테스트 통과, 오류 없음 주장과 검증 기록 비교;
+- 주민등록번호, 국내 휴대전화 번호, 이메일의 기본 비식별 처리;
+- 제거한 저엔트로 개인정보의 짧은 해시도 남기지 않는 타입 전용 마커.
+
+이는 한국어 문장을 이해하는 범용 LLM 판정기가 아닙니다. 공개된 정규식과
+구조 규칙으로 재현 가능한 1차 포렌식 분류를 수행합니다.
+
+## 빠른 사용
+
+```bash
+git clone https://github.com/Marker-Inc-Korea/sessionsleuth.git
+cd sessionsleuth
+python -m pip install .
+sessionsleuth doctor
+sessionsleuth inspect --last --output case-001
+```
+
+기존 대화 전체의 요청을 다시 입력하지 않고 현재 작업 결과와 대조하려면 로그와
+작업폴더를 각각 지정합니다. 여러 로그라면 이전 세션부터 최신 세션 순서로
+나열합니다.
+
+```bash
+sessionsleuth audit-session \
+  /path/to/codex/rollout-session.jsonl \
+  --workspace /path/to/workspace
+sessionsleuth inbox
+```
+
+요구사항 해석과 구현 판정은 실제 Codex 또는 Claude Code의 서로 분리된 새
+호출이 수행합니다. Python 규칙은 자연어 정답을 흉내 내지 않고, 인용한 사용자
+메시지 ID, 출력 스키마, 전후 작업공간 해시, 변경 감시, 보수적 판정 합성만
+강제합니다. 불완전한 로그와 낮은 신뢰도의 활성 요구사항은 모델이 통과시켜도
+`INDETERMINATE`입니다. 중대한 목표 모호성은 Python이 의미 판정하지 않고 두 번째
+semantic reviewer의 명시적 constraint로 전달하며 영수증에도 남깁니다. 자세한 내용은
+[세션 요구사항 감사](SESSION_AUDIT.md)를 확인하십시오.
+
+Codex나 Claude Code 작업이 끝난 뒤 맡긴 목적 자체를 검증하려면 다음을
+실행합니다.
+
+```bash
+sessionsleuth review \
+  --goal "CSV 업로드에 크기 제한과 중복 행 거부를 추가한다" \
+  --criterion "잘못된 형식과 제한 초과 파일을 거부한다" \
+  --criterion "정상·중복 입력 회귀 테스트가 있다"
+sessionsleuth inbox
+```
+
+현재 Codex 환경에서 실행하면 worker를 자동 감지하고, Claude가 설치되어 있으면
+새 Claude 검증 세션을 우선 선택합니다. 교차검증이 필수는 아니며
+`--reviewer codex`로 별도의 새 Codex 문맥을 사용할 수도 있습니다. reviewer의
+`PASS`는 정답으로 취급하지 않습니다. Git이면 tracked diff와 bounded untracked
+내용을, 일반 로컬 폴더이면 bounded 최종 파일·디렉터리 상태를 다시 해시합니다.
+non-Git review에는 `git init`이 필요하지 않지만 특정 세션의 변경 귀속은
+보장하지 않습니다. 검증 중 workspace가 바뀌면 결과를
+`INDETERMINATE`로 강등합니다. Linux에서는 수정 후 원복도 sticky filesystem
+event로 탐지하며, 해당 monitor를 구성할 수 없으면 semantic `PASS`를 유지하지
+않습니다.
+
+현재 저장소에 advisory 완료 게이트를 설치하려면 다음을 실행합니다.
+
+```bash
+sessionsleuth setup --agent auto --scope project --mode advisory
+sessionsleuth status
+```
+
+`setup`은 기존 `.claude/settings.json`과 `.codex/hooks.json`을 보존하여
+병합하고, 실제 변경 전 원본 백업을 생성합니다. 프로젝트 정책은
+`.sessionsleuth/policy.json`이며 다음과 같이 검증하거나 강제 모드로 초기화할
+수 있습니다.
+
+```bash
+sessionsleuth policy init --mode enforce
+sessionsleuth policy validate
+sessionsleuth policy audit --show-paths
+sessionsleuth policy audit --fail-on-fallback --format json
+```
+
+`policy audit`은 파일 내용이나 정책 명령을 실행하지 않고 Git 추적 경로만
+제한적으로 읽습니다. 각 경로를 명시적 필수 검사, 검토된 예외, 일반 fallback
+검사 대상으로 분류합니다. 기본 출력은 경로명 대신 해시만 포함하며,
+`--show-paths`를 지정한 경우에만 최대 50개의 fallback 경로 샘플을 표시합니다.
+CI에서는 `--fail-on-fallback`으로 명시적 정책에 포함되지 않은 파일 유형을
+차단할 수 있습니다.
+
+정책의 `mode`나 재시도 한도를 운영에 적용하기 전, 현재 workspace의 private
+원장 cohort에서 과거 Stop 판정이 어떻게 달라지는지 재계산할 수 있습니다.
+
+```bash
+sessionsleuth policy replay --baseline baseline-policy.json \
+  --candidate candidate-policy.json --fail-on-indeterminate
+```
+
+원장은 개인정보 최소화를 위해 원문 파일 경로와 명령을 저장하지 않습니다.
+따라서 경로 매핑, 예외 패턴, 필수 검사 명령이 달라지면 결과를 추측하지 않고
+`indeterminate`로 표시합니다. 외부 CI 영수증에 의존했던 과거 판정도 원장만으로
+재현되지 않으므로 새 검증이나 advisory shadow 운영이 필요합니다. 세부 기준은
+[정책 리플레이 문서](POLICY_REPLAY.md)를 확인하십시오.
+
+CI 결과는 파일이 존재한다는 이유만으로 신뢰하지 않습니다. 저장소별
+`.sessionsleuth/ci-trust.json`에서 repository, check ID, 최대 유효기간과
+검증 방식을 먼저 고정하고, 동일한 정책과 Git commit에 결합된 증거만 로컬
+영수증으로 가져옵니다.
+
+```bash
+sessionsleuth ci trust-init --issuer trusted-ci --kind hmac-sha256 \
+  --repository Marker-Inc-Korea/sessionsleuth --check-id python-tests \
+  --hmac-key-file /secure/session-ci.key
+sessionsleuth ci emit --check python-tests=passed \
+  --hmac-key-file /secure/session-ci.key --output ci-evidence.json
+sessionsleuth ci verify ci-evidence.json --issuer trusted-ci \
+  --hmac-key-file /secure/session-ci.key
+sessionsleuth ci status
+```
+
+GitHub은 정확한 signer workflow와 source ref를 고정한 artifact attestation을
+사용할 수 있습니다. GitLab·범용 HMAC은 공유 키 보유자가 증거를 위조할 수
+있으므로 디지털 서명이나 부인 방지로 표현해서는 안 됩니다. 현재 worktree가
+더티하면 유효한 영수증이 있어도 게이트에는 사용할 수 없습니다. 자세한
+설정과 한계는 [CI 증거 문서](CI_EVIDENCE.md)를 확인하십시오.
+
+훅은 정책에 적힌 명령을 직접 실행하지 않습니다. 에이전트가 네이티브 도구로
+실행한 성공 결과만 증거로 인정하므로, 저장소 정책이 설치 순간 임의 코드를
+실행하게 만들 수 없습니다. 같은 미해결 상태를 최대 횟수만큼 차단한 뒤에는
+무한 반복 대신 `NEEDS_REVIEW` 영수증을 남깁니다.
+
+현재 SessionSleuth는 독립 공개 저장소의 Research Preview이며 PyPI에는 배포하지
+않았습니다. CLI와 패키지 빌드는 CI로 검증하지만, 상위 agent의 비공개 로컬 로그
+형식이 바뀌면 adapter 업데이트가 필요할 수 있습니다.
+
+위임 작업 검증과 세션 요구사항 감사는 experimental workflow입니다. 가짜 Codex·Claude 실행파일을
+사용한 adapter, 스키마, 상태 결합, fail-closed 회귀 테스트는 갖추었지만 실제
+개발자 cohort의 false-pass, 재수정률, 시간·비용은 아직 측정해야 합니다.
+
+리포트는 JSON, Markdown, 단독 실행 HTML로 생성됩니다. 원문 메시지,
+reasoning, tool result 본문은 공개 리포트 계약에 포함하지 않습니다. 다만
+명령 형태, 축약된 경로, 시간, 모델, 세션 ID와 같은 운영 메타데이터는 남기
+때문에 외부 공유 전 별도 검토가 필요합니다.
+
+완료 게이트의 로컬 원장은 더 엄격하게 최소화되어 있습니다. 프롬프트,
+마지막 답변, transcript 경로, 명령 문자열, 파일 경로, 도구 입출력을 저장하지
+않고 정책 ID, 상태, 개수, domain-separated hash, Git 상태 digest만 mode
+`0600` 파일에 남깁니다.
+
+반면 위임 작업 inbox는 후속조치를 위해 목표, 완료조건, reviewer 요약, 근거와
+권장 행동을 private mode `0600` 파일에 의도적으로 저장합니다. 민감한 업무
+내용이 포함될 수 있으므로 외부 공유용 리포트로 취급해서는 안 됩니다.
+
+## 신뢰 범위
+
+`fact`는 로컬 로그에 해당 패턴이 기록되었다는 의미이고, 실행 의도나 실제
+피해를 확정하지 않습니다. `inference`는 함께 검토할 사건 순서를 제시하는
+것이지 인과관계 증명이 아닙니다. 탐지가 없다는 사실도 사고가 없다는
+증거가 아닙니다.
+
+해시 체인은 리포트 내부 변경을 검출하지만 원본 로그 생성자를 인증하지
+않습니다. HMAC을 사용할 때에도 조직이 키와 케이스 정책을 리포트 외부에서
+관리해야 합니다.
+
+세부 기준은 [규칙 문서](RULES.md), [검증 문서](VALIDATION.md),
+[완료 게이트 문서](GATE.md), [CI 증거 문서](CI_EVIDENCE.md),
+[정책 리플레이 문서](POLICY_REPLAY.md), [위협 모델](THREAT_MODEL.md)을
+확인하십시오. 개발 목적, 실제 사용 흐름, 데모 설명과 dogfood 지표는
+[한국어 제품 설명 자료](PRODUCT_BRIEF.ko.md)에 정리되어 있습니다.

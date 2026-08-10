@@ -1,0 +1,11 @@
+include CHANGELOG.md
+include CODE_OF_CONDUCT.md
+include CONTRIBUTING.md
+include LICENSE
+include README.md
+include SECURITY.md
+include SUPPORT.md
+recursive-include docs *.md *.svg
+recursive-include scripts *.py
+recursive-include skills *.md *.yaml
+recursive-include tests *.jsonl *.py

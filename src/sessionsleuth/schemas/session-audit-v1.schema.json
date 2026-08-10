@@ -1,0 +1,347 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:session-audit:v1",
+  "title": "SessionSleuth Session Audit v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "audit_id",
+    "created_at",
+    "workspace_locator_sha256",
+    "sources",
+    "transcript",
+    "extractor",
+    "ledger",
+    "goal",
+    "review",
+    "verdict",
+    "reason_codes",
+    "audit_sha256"
+  ],
+  "properties": {
+    "schema": {"const": "sessionsleuth.session-audit.v1"},
+    "audit_id": {"$ref": "#/$defs/uuid"},
+    "created_at": {"type": "string"},
+    "workspace_locator_sha256": {"$ref": "#/$defs/sha256"},
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "agent",
+          "session_id",
+          "source_name",
+          "source_sha256",
+          "completeness",
+          "valid_source_records",
+          "recognized_records",
+          "parser_coverage"
+        ],
+        "properties": {
+          "index": {"type": "integer", "minimum": 1, "maximum": 16},
+          "agent": {"enum": ["codex", "claude-code", "unknown"]},
+          "session_id": {"type": "string", "minLength": 1, "maxLength": 512},
+          "source_name": {"type": "string", "minLength": 1, "maxLength": 1024},
+          "source_sha256": {"$ref": "#/$defs/sha256"},
+          "completeness": {"enum": ["complete", "partial"]},
+          "valid_source_records": {"type": "integer", "minimum": 0},
+          "recognized_records": {"type": "integer", "minimum": 0},
+          "parser_coverage": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    },
+    "transcript": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "message_count",
+        "user_message_count",
+        "redacted_before_extraction"
+      ],
+      "properties": {
+        "message_count": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "user_message_count": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "redacted_before_extraction": {"type": "boolean"}
+      }
+    },
+    "extractor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent",
+        "model",
+        "fresh_context",
+        "read_only",
+        "cross_vendor",
+        "reason_codes",
+        "workspace"
+      ],
+      "properties": {
+        "agent": {"enum": ["codex", "claude-code"]},
+        "model": {"type": ["string", "null"]},
+        "fresh_context": {"const": true},
+        "read_only": {"const": true},
+        "cross_vendor": {"type": "boolean"},
+        "reason_codes": {"$ref": "#/$defs/reasonCodes"},
+        "workspace": {"$ref": "#/$defs/extractionWorkspace"}
+      }
+    },
+    "ledger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "objective",
+        "requirements",
+        "constraints",
+        "uncertainties"
+      ],
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 160},
+        "objective": {"type": "string", "minLength": 1, "maxLength": 8000},
+        "requirements": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {"$ref": "#/$defs/requirement"}
+        },
+        "constraints": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {"type": "string", "minLength": 1, "maxLength": 1000}
+        },
+        "uncertainties": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "requirement_ids", "impact"],
+            "properties": {
+              "text": {"type": "string", "minLength": 1, "maxLength": 1000},
+              "requirement_ids": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {"type": "string", "pattern": "^R[1-9][0-9]?$"}
+              },
+              "impact": {"enum": ["material", "non_material"]}
+            }
+          }
+        }
+      }
+    },
+    "goal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["goal_id", "goal_sha256"],
+      "properties": {
+        "goal_id": {"$ref": "#/$defs/uuid"},
+        "goal_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "model_verdict",
+        "summary",
+        "risks",
+        "recommended_actions",
+        "reason_codes",
+        "reviewer",
+        "workspace",
+        "receipt_sha256"
+      ],
+      "properties": {
+        "verdict": {"$ref": "#/$defs/verdict"},
+        "model_verdict": {"$ref": "#/$defs/verdict"},
+        "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "risks": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {"type": "string", "minLength": 1, "maxLength": 1000}
+        },
+        "recommended_actions": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {"type": "string", "minLength": 1, "maxLength": 1000}
+        },
+        "reason_codes": {"$ref": "#/$defs/reasonCodes"},
+        "reviewer": {"$ref": "#/$defs/reviewer"},
+        "workspace": {"$ref": "#/$defs/reviewWorkspace"},
+        "receipt_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "verdict": {"$ref": "#/$defs/verdict"},
+    "reason_codes": {"$ref": "#/$defs/reasonCodes"},
+    "audit_sha256": {"$ref": "#/$defs/sha256"}
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "verdict": {"enum": ["pass", "fail", "indeterminate"]},
+    "reasonCodes": {
+      "type": "array",
+      "maxItems": 40,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,127}$"}
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sha256", "complete", "changed_entries"],
+      "properties": {
+        "kind": {"type": "string"},
+        "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "complete": {"type": "boolean"},
+        "changed_entries": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "mutationMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["available", "changed", "watched_directories", "reason"],
+      "properties": {
+        "available": {"type": "boolean"},
+        "changed": {"type": "boolean"},
+        "watched_directories": {"type": "integer", "minimum": 0},
+        "reason": {"type": ["string", "null"]}
+      }
+    },
+    "extractionWorkspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "before",
+        "after",
+        "unchanged_during_extraction",
+        "mutation_monitor"
+      ],
+      "properties": {
+        "before": {"$ref": "#/$defs/snapshot"},
+        "after": {"$ref": "#/$defs/snapshot"},
+        "unchanged_during_extraction": {"type": "boolean"},
+        "mutation_monitor": {"$ref": "#/$defs/mutationMonitor"}
+      }
+    },
+    "reviewWorkspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "git_head",
+        "before",
+        "after",
+        "unchanged_during_review",
+        "mutation_monitor"
+      ],
+      "properties": {
+        "git_head": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
+        "before": {"$ref": "#/$defs/snapshot"},
+        "after": {"$ref": "#/$defs/snapshot"},
+        "unchanged_during_review": {"type": "boolean"},
+        "mutation_monitor": {"$ref": "#/$defs/mutationMonitor"}
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "message_id",
+        "source_index",
+        "source_sha256",
+        "event_id",
+        "source_line",
+        "timestamp",
+        "actor"
+      ],
+      "properties": {
+        "message_id": {"type": "string", "pattern": "^M[0-9]{4}$"},
+        "source_index": {"type": "integer", "minimum": 1, "maximum": 16},
+        "source_sha256": {"$ref": "#/$defs/sha256"},
+        "event_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "source_line": {"type": "integer", "minimum": 1},
+        "timestamp": {"type": ["string", "null"]},
+        "actor": {"enum": ["user", "assistant"]}
+      }
+    },
+    "criterionReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "verdict", "reason", "evidence"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^C[1-9][0-9]?$"},
+        "verdict": {"$ref": "#/$defs/verdict"},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "evidence": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {"type": "string", "minLength": 1, "maxLength": 1000}
+        }
+      }
+    },
+    "requirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status",
+        "text",
+        "acceptance_criteria",
+        "evidence",
+        "superseded_by",
+        "confidence",
+        "review"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^R[1-9][0-9]?$"},
+        "status": {"enum": ["active", "superseded", "cancelled"]},
+        "text": {"type": "string", "minLength": 1, "maxLength": 1000},
+        "acceptance_criteria": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {"type": "string", "minLength": 1, "maxLength": 200}
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {"$ref": "#/$defs/evidence"}
+        },
+        "superseded_by": {
+          "type": ["string", "null"],
+          "pattern": "^R[1-9][0-9]?$"
+        },
+        "confidence": {"enum": ["high", "medium", "low"]},
+        "review": {
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/criterionReview"}
+          ]
+        }
+      }
+    },
+    "reviewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agent", "model", "fresh_context", "read_only", "cross_vendor"],
+      "properties": {
+        "agent": {"enum": ["codex", "claude-code"]},
+        "model": {"type": ["string", "null"]},
+        "fresh_context": {"const": true},
+        "read_only": {"const": true},
+        "cross_vendor": {"type": "boolean"}
+      }
+    }
+  }
+}

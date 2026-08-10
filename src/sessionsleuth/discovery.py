@@ -1,0 +1,105 @@
+"""Bounded discovery of local coding-agent session artifacts."""
+
+from __future__ import annotations
+
+import os
+import stat
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from .models import AgentKind
+
+
+class DiscoveryError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class SessionCandidate:
+    path: Path
+    agent: AgentKind
+    modified_at: float
+    size_bytes: int
+    subagent: bool = False
+
+
+def default_roots() -> dict[AgentKind, Path]:
+    claude_home = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+    codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+    return {
+        "claude-code": claude_home.expanduser() / "projects",
+        "codex": codex_home.expanduser() / "sessions",
+    }
+
+
+def discover_sessions(
+    *,
+    agent: Literal["auto", "claude-code", "codex"] = "auto",
+    include_subagents: bool = False,
+    roots: Mapping[AgentKind, Path] | None = None,
+    max_candidates: int = 20_000,
+) -> tuple[SessionCandidate, ...]:
+    if max_candidates < 1:
+        raise DiscoveryError("invalid_limit", "max_candidates must be positive")
+    selected = dict(roots or default_roots())
+    if agent != "auto":
+        root = selected.get(agent)
+        if root is None:
+            raise DiscoveryError(
+                "root_missing", f"no discovery root was configured for {agent}"
+            )
+        selected = {agent: root}
+    output: list[SessionCandidate] = []
+    for agent_name, root in selected.items():
+        if not root.exists() or not root.is_dir() or root.is_symlink():
+            continue
+        try:
+            paths = root.rglob("*.jsonl")
+            for path in paths:
+                is_subagent = "subagents" in path.parts
+                if is_subagent and not include_subagents:
+                    continue
+                try:
+                    metadata = path.lstat()
+                except OSError:
+                    continue
+                if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+                    continue
+                output.append(
+                    SessionCandidate(
+                        path=path,
+                        agent=agent_name,
+                        modified_at=metadata.st_mtime,
+                        size_bytes=metadata.st_size,
+                        subagent=is_subagent,
+                    )
+                )
+                if len(output) > max_candidates:
+                    raise DiscoveryError(
+                        "candidate_limit_exceeded",
+                        f"session discovery exceeded {max_candidates} candidates",
+                    )
+        except OSError as exc:
+            raise DiscoveryError("root_scan_failed", "a session root could not be scanned") from exc
+    output.sort(key=lambda item: (item.modified_at, item.path.name), reverse=True)
+    return tuple(output)
+
+
+def latest_session(
+    *,
+    agent: Literal["auto", "claude-code", "codex"] = "auto",
+    include_subagents: bool = False,
+    roots: Mapping[AgentKind, Path] | None = None,
+) -> SessionCandidate:
+    candidates = discover_sessions(
+        agent=agent,
+        include_subagents=include_subagents,
+        roots=roots,
+    )
+    if not candidates:
+        raise DiscoveryError("session_not_found", "no supported local session was discovered")
+    return candidates[0]

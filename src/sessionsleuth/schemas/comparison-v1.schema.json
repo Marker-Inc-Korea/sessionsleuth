@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:comparison:v1",
+  "title": "SessionSleuth comparison v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generated_at", "left_report_sha256", "right_report_sha256", "metric_delta_right_minus_left", "rules_added", "rules_removed", "rule_count_delta", "interpretation"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.comparison.v1"},
+    "generated_at": {"type": "string"},
+    "left_report_sha256": {"$ref": "#/$defs/sha256"},
+    "right_report_sha256": {"$ref": "#/$defs/sha256"},
+    "metric_delta_right_minus_left": {
+      "type": "object",
+      "additionalProperties": {"type": "integer"}
+    },
+    "rules_added": {"type": "array", "items": {"type": "string"}},
+    "rules_removed": {"type": "array", "items": {"type": "string"}},
+    "rule_count_delta": {
+      "type": "object",
+      "additionalProperties": {"type": "integer"}
+    },
+    "interpretation": {"type": "string"}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

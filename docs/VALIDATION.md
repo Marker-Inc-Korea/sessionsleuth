@@ -1,0 +1,171 @@
+# Validation And Confidence
+
+SessionSleuth separates software release confidence from forensic conclusion
+confidence. Passing the test suite supports implementation correctness; it does
+not turn heuristic findings into externally validated ground truth.
+
+## Release Evidence
+
+The release gate covers:
+
+- deterministic Claude Code and Codex synthetic fixtures;
+- parser recognition, call/result correlation, mirrored-message handling, and
+  repeated-message preservation;
+- malformed UTF-8/JSON, oversized lines, record limits, unsafe files, and
+  partial-acquisition semantics;
+- raw-content omission and secret/Korean-PII redaction;
+- event-chain, report-body, source-digest, HMAC, downgrade-policy, and mutation
+  verification;
+- no-overwrite and private output permissions;
+- standalone escaped HTML, Markdown timeline, JSON contracts, comparison, and
+  CLI exit behavior;
+- JSON Schema validation for reports, events, and comparisons;
+- strict gate-policy, policy-audit, and gate-receipt JSON Schema validation;
+- strict CI trust, evidence, verification-receipt, and status JSON Schema
+  validation;
+- Git-tracked policy coverage classification, raw-path opt-in, repository
+  bounds, non-Git failure, and CI fallback exit behavior;
+- identity, advisory-mode, and retry-limit policy replay; path/command-change
+  indeterminacy; baseline calibration; automatic cohort discovery; unsafe
+  ledger rejection; external-CI non-reproduction; and replay workload bounds;
+- Claude Code and Codex native hook payload contracts, including their
+  different failed-tool event semantics;
+- no-test, failed-test, fresh-pass, pass-then-edit, document-only, unobserved
+  state change, non-Git, and bounded-retry gate sequences;
+- state-bound validation receipts, policy-change handling, chain tamper
+  detection, and raw hook-content omission;
+- HMAC CI evidence creation/import, wrong-key, tamper, expiry, unsafe-file,
+  issuer/repository/check/ref/protected-ref, policy, commit, and clean-worktree
+  rejection paths;
+- GitHub verifier command construction with exact repository, signer workflow,
+  source digest/ref, self-hosted-runner policy, bounded output, and structured
+  result requirements using a controlled fake `gh` executable;
+- content-bound Git snapshots that distinguish successive edits to one already
+  dirty path and include bounded untracked regular-file and symlink content;
+- opt-in non-Git final-state snapshots covering regular-file content, empty
+  directories, symlink targets, unsupported special files, and size bounds;
+- private delegation-goal creation, digest verification, schema validation,
+  pending state, and follow-up inbox classification;
+- two-process session audit over a separate non-Git workspace, including
+  superseded-to-active requirement links, source-message provenance, active
+  criterion mapping, private persistence, CLI output, and JSON Schema validation;
+- pre-extraction secret and Korean-phone redaction, invalid requirement evidence
+  rejection before goal creation, and forced indeterminate when an otherwise
+  passing model receives a partially parsed source;
+- empty-directory requirement extraction and extraction-phase endpoint plus
+  sticky mutation observation;
+- fake Codex and Claude reviewer executables covering fixed invocation,
+  structured-output extraction, exact criterion coverage, and CLI exit behavior;
+- forced downgrade from model `pass` to `indeterminate` when a reviewer process
+  changes the workspace before the second content snapshot;
+- Linux sticky mutation monitoring that also downgrades a model pass when a
+  tracked or non-Git file is changed and restored before the endpoint snapshot;
+- existing-hook preservation, idempotent setup, timestamped backup, dry run,
+  handler-only uninstall, and retained policy/state;
+- strict type checking, linting, package build, installed-wheel smoke tests,
+  public-hygiene scan, SBOM generation, and artifact checksums;
+- schema-only smoke tests against locally observed Claude Code and Codex
+  artifacts without committing or printing their content.
+
+`doctor` reports an artifact that exceeds the configured acquisition bound as
+a warning, not a parser failure. It does not bypass the bound or ingest that
+artifact.
+
+Native hook compatibility is a separate release dimension from transcript
+parsing. Contract fixtures verify deterministic normalization. Before a hook
+adapter is promoted beyond public beta, the release checklist also requires
+interactive Stop continuation tests against the documented Claude Code and
+Codex versions without committing real payloads.
+
+## Rule Confidence Model
+
+Each finding has two independent labels:
+
+| Field | Meaning |
+|---|---|
+| `basis=fact` | The cited record contains the stated pattern or structural condition |
+| `basis=inference` | Multiple recorded observations are related for analyst review |
+| `confidence=certain` | Deterministic structural condition with no interpretive step |
+| `confidence=high` | Strong pattern match with known contextual exceptions |
+| `confidence=medium` | Sequence or semantic relation can have plausible benign explanations |
+| `confidence=low` | Reserved for weak evidence; no initial rule uses it |
+
+Severity describes the review priority of the matched condition, not confirmed
+incident impact.
+
+## Current Evidence Gaps
+
+The initial release does not claim:
+
+- a statistically representative corpus of agent incidents;
+- independently labeled precision, recall, or inter-rater agreement;
+- vendor certification of private local-log schemas;
+- causal proof for exfiltration, prompt injection, or unsupported claims;
+- endpoint-level completeness;
+- independent evidence that a configured test suite is adequate;
+- statistically measured nuisance-block and missed-block rates from a broad
+  external developer cohort;
+- vendor certification of native hook behavior;
+- proof that an explicit path mapping selects a sufficient or semantically
+  relevant test suite;
+- live cryptographic qualification of GitHub artifact verification on the
+  development host; `gh` was unavailable, so the release test covers the fixed
+  invocation and parser contract rather than claiming a successful live verify;
+- protection against a compromised trusted CI workflow or HMAC key holder;
+- predictive evidence that a candidate path/command policy is adequate;
+- an exact replay when external receipts or intentionally omitted raw values are
+  required; those cases are reported as `indeterminate`;
+- independently labeled semantic-review false-pass, false-fail, disagreement,
+  latency, cost, or developer follow-up-capture rates;
+- provider certification that read-only reviewer controls prevent every write
+  path or repository prompt injection;
+- proof that cross-vendor review errors are statistically independent;
+- live-account Codex and Claude review qualification in CI; regression tests use
+  controlled fake executables and real review remains an explicit dogfood step;
+- independently labeled requirement-recovery recall, supersession accuracy,
+  ambiguity calibration, or multi-session ordering accuracy on a representative
+  real developer cohort.
+
+One local 2026-08-09 dogfood run used a fresh Codex reviewer on this feature.
+The first review failed the change-then-restore criterion, which led to the
+sticky mutation monitor and regression test; the second review passed all four
+criteria with an unchanged endpoint and an available, quiet monitor. This is a
+useful defect-discovery example, not a representative accuracy estimate. A
+Claude invocation was not authenticated on the host, so cross-vendor live
+qualification remains open.
+
+On 2026-08-10, a sanitized four-message audit-session scenario was run through
+the real authenticated Codex CLI rather than the fake regression adapter. The
+first historian/reviewer run recovered ten active requirements; the reviewer
+found direct evidence for nine and correctly left the full release-validation
+requirement indeterminate because no gate receipt or trustworthy execution
+record was bound to the workspace. That run also exposed over-classification of
+missing design detail as material ambiguity. After separating material from
+non-material uncertainty, forwarding material items to the semantic reviewer,
+and tightening the historian contract, a final live historian run produced nine
+grouped high-confidence requirements, three non-material uncertainties, and no
+material uncertainty. This is one prompt-calibration case, not a recall or
+accuracy estimate.
+
+For that reason, forensic mode is deployable for evidence extraction and
+triage. Gate mode is deployable as an advisory or repository-owned mechanical
+completion control, but not as an autonomous disciplinary, compliance, breach,
+or semantic-correctness decision system. Delegation review and session audit are
+usable as experimental developer follow-up aids, not as autonomous release
+approval.
+
+## Reproducing Qualification
+
+```bash
+python -m pytest
+ruff check src tests scripts
+mypy src
+python -m build
+python scripts/check_public_hygiene.py
+python scripts/build_sbom.py --output dist/sbom.cdx.json
+```
+
+The root `.github/workflows/tests.yml` workflow runs the supported Python matrix
+and a clean installed-wheel smoke test from the checked-out commit. CI artifacts
+are qualification evidence only; no public tagged package release is currently
+enabled.

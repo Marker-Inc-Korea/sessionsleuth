@@ -1,0 +1,935 @@
+"""SessionSleuth command-line interface."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from . import __version__
+from .analysis import RULE_CATALOG, SEVERITY_ORDER
+from .ci_evidence import (
+    ci_status_document,
+    create_ci_evidence,
+    hmac_key_id,
+    parse_check_specs,
+    render_ci_status_text,
+    verify_and_store_ci_evidence,
+)
+from .ci_trust import (
+    load_ci_trust,
+    make_ci_trust_issuer,
+    trust_policy_document,
+    write_ci_trust,
+)
+from .comparison import compare_reports, load_or_analyze, render_comparison_text
+from .contracts import render_schema, schema_names
+from .delegation import (
+    DelegationError,
+    create_goal,
+    delegation_inbox,
+    load_goal,
+    read_goal_file,
+    render_inbox_text,
+    render_review_text,
+    review_goal,
+)
+from .discovery import latest_session
+from .doctor import render_doctor_text, run_doctor
+from .gate_policy import (
+    load_policy,
+    load_policy_file,
+    policy_document,
+    write_suggested_policy,
+)
+from .gate_state import (
+    discover_evidence_ledgers,
+    git_head,
+    latest_receipt,
+    resolve_workspace,
+)
+from .hooks import HOOK_INTEGRATION_ID, MAX_HOOK_INPUT_BYTES, handle_hook
+from .installer import (
+    detected_agents,
+    hook_status,
+    install_hooks,
+    uninstall_hooks,
+)
+from .integrity import load_hmac_key, source_matches, verify_report
+from .jsonutil import StrictJsonError, loads_strict
+from .parsers import parse_session
+from .policy_audit import (
+    DEFAULT_MAX_TRACKED_FILES,
+    audit_policy_coverage,
+    render_policy_audit_text,
+)
+from .policy_replay import render_policy_replay_text, replay_gate_policy
+from .reporting import (
+    build_report,
+    render_html,
+    render_json,
+    render_markdown,
+    render_text,
+)
+from .session_goals import audit_sessions, render_session_audit_text
+from .storage import load_report, write_output, write_report_bundle
+
+EXIT_OK = 0
+EXIT_FINDINGS = 1
+EXIT_INPUT = 2
+EXIT_INTEGRITY = 3
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="sessionsleuth",
+        description="Forensics and independent completion review for AI coding agents.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    inspect = subparsers.add_parser("inspect", help="analyze one local session artifact")
+    inspect.add_argument("source", nargs="?", help="Claude Code or Codex JSONL artifact")
+    inspect.add_argument("--last", action="store_true", help="use the newest discovered session")
+    inspect.add_argument("--agent", choices=("auto", "claude-code", "codex"), default="auto")
+    inspect.add_argument("--include-subagents", action="store_true")
+    inspect.add_argument("--output", metavar="DIRECTORY", help="write JSON, Markdown, and HTML bundle")
+    inspect.add_argument("--format", choices=("text", "json", "markdown", "html"), default="text")
+    inspect.add_argument("--hmac-key-file", help="optional mode-0600 key used to seal the report")
+    inspect.add_argument(
+        "--fail-on",
+        choices=("none", "info", "low", "medium", "high", "critical"),
+        default="none",
+        help="return exit 1 when a finding meets this threshold",
+    )
+
+    doctor = subparsers.add_parser("doctor", help="check local discovery and parser compatibility")
+    doctor.add_argument("--format", choices=("text", "json"), default="text")
+
+    compare = subparsers.add_parser("compare", help="compare two reports or session artifacts")
+    compare.add_argument("left")
+    compare.add_argument("right")
+    compare.add_argument("--format", choices=("text", "json"), default="text")
+    compare.add_argument("--output", help="write comparison without overwriting")
+    compare.add_argument("--left-hmac-key-file", help="key for a sealed left report")
+    compare.add_argument("--right-hmac-key-file", help="key for a sealed right report")
+
+    verify = subparsers.add_parser("verify", help="verify a JSON report and optional source artifact")
+    verify.add_argument("report")
+    verify.add_argument("--source", help="original JSONL artifact to hash-check")
+    verify.add_argument("--hmac-key-file", help="key required by HMAC-sealed reports")
+    verify.add_argument("--format", choices=("text", "json"), default="text")
+
+    rules = subparsers.add_parser("rules", help="list deterministic forensic rules")
+    rules.add_argument("--format", choices=("text", "json"), default="text")
+
+    schema = subparsers.add_parser("schema", help="print a bundled JSON Schema contract")
+    schema.add_argument("name", choices=schema_names())
+
+    setup = subparsers.add_parser("setup", help="install native evidence-gate hooks")
+    setup.add_argument(
+        "--agent",
+        choices=("auto", "claude", "claude-code", "codex"),
+        default="auto",
+    )
+    setup.add_argument("--scope", choices=("project", "user"), default="project")
+    setup.add_argument("--mode", choices=("advisory", "enforce"), default="advisory")
+    setup.add_argument("--skip-policy", action="store_true")
+    setup.add_argument("--dry-run", action="store_true")
+    setup.add_argument("--format", choices=("text", "json"), default="text")
+
+    uninstall = subparsers.add_parser("uninstall", help="remove only SessionSleuth hooks")
+    uninstall.add_argument(
+        "--agent",
+        choices=("auto", "claude", "claude-code", "codex"),
+        default="auto",
+    )
+    uninstall.add_argument("--scope", choices=("project", "user"), default="project")
+    uninstall.add_argument("--dry-run", action="store_true")
+    uninstall.add_argument("--format", choices=("text", "json"), default="text")
+
+    status = subparsers.add_parser("status", help="show hook installation and latest gate receipt")
+    status.add_argument(
+        "--agent",
+        choices=("auto", "claude", "claude-code", "codex"),
+        default="auto",
+    )
+    status.add_argument("--scope", choices=("project", "user"), default="project")
+    status.add_argument("--state-dir", help=argparse.SUPPRESS)
+    status.add_argument("--format", choices=("text", "json"), default="text")
+
+    review = subparsers.add_parser(
+        "review",
+        help="independently verify a delegated coding goal",
+    )
+    goal_source = review.add_mutually_exclusive_group(required=True)
+    goal_source.add_argument("--goal", help="delegated objective to verify")
+    goal_source.add_argument("--goal-file", help="UTF-8 file containing the objective")
+    goal_source.add_argument("--goal-id", help="re-run a previously recorded goal")
+    review.add_argument("--title", help="short inbox title for a new goal")
+    review.add_argument(
+        "--criterion",
+        action="append",
+        default=[],
+        help="explicit completion criterion; repeat for multiple criteria",
+    )
+    review.add_argument(
+        "--constraint",
+        action="append",
+        default=[],
+        help="delegation constraint; repeat for multiple constraints",
+    )
+    review.add_argument(
+        "--worker",
+        choices=("auto", "codex", "claude", "claude-code", "unknown"),
+        default="auto",
+        help="implementation agent; auto detects the current agent environment",
+    )
+    review.add_argument(
+        "--reviewer",
+        choices=("auto", "codex", "claude", "claude-code"),
+        default="auto",
+        help="fresh read-only reviewer; auto prefers a different vendor",
+    )
+    review.add_argument("--model", help="optional reviewer model override")
+    review.add_argument("--timeout", type=int, default=600, help="review timeout in seconds")
+    review.add_argument(
+        "--max-budget-usd",
+        type=float,
+        default=2.0,
+        help="Claude review budget cap; ignored by Codex",
+    )
+    review.add_argument("--state-dir", help=argparse.SUPPRESS)
+    review.add_argument("--format", choices=("text", "json"), default="text")
+
+    audit_session = subparsers.add_parser(
+        "audit-session",
+        help="recover session requirements and verify the current workspace",
+    )
+    audit_session.add_argument(
+        "source",
+        nargs="+",
+        help="ordered Claude Code or Codex JSONL artifacts",
+    )
+    audit_session.add_argument(
+        "--workspace",
+        default=".",
+        help="Git or bounded non-Git workspace to verify (default: current directory)",
+    )
+    audit_session.add_argument(
+        "--agent",
+        choices=("auto", "claude-code", "codex"),
+        default="auto",
+        help="session artifact parser",
+    )
+    audit_session.add_argument(
+        "--extractor",
+        choices=("auto", "codex", "claude", "claude-code"),
+        default="auto",
+        help="fresh agent used to reconstruct the requirement ledger",
+    )
+    audit_session.add_argument(
+        "--reviewer",
+        choices=("auto", "codex", "claude", "claude-code"),
+        default="auto",
+        help="fresh read-only agent used to verify active requirements",
+    )
+    audit_session.add_argument("--extractor-model", help="optional extractor model")
+    audit_session.add_argument("--reviewer-model", help="optional reviewer model")
+    audit_session.add_argument(
+        "--timeout",
+        type=int,
+        default=600,
+        help="timeout for each agent invocation in seconds",
+    )
+    audit_session.add_argument(
+        "--max-budget-usd",
+        type=float,
+        default=2.0,
+        help="per-invocation Claude budget cap; ignored by Codex",
+    )
+    audit_session.add_argument("--state-dir", help=argparse.SUPPRESS)
+    audit_session.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+    )
+
+    inbox = subparsers.add_parser(
+        "inbox",
+        help="show delegated work that is verified or needs follow-up",
+    )
+    inbox.add_argument("--state-dir", help=argparse.SUPPRESS)
+    inbox.add_argument("--format", choices=("text", "json"), default="text")
+
+    policy = subparsers.add_parser(
+        "policy",
+        help="initialize, validate, audit, or replay a gate policy",
+    )
+    policy.add_argument(
+        "action",
+        choices=("init", "show", "validate", "audit", "replay"),
+    )
+    policy.add_argument("--mode", choices=("advisory", "enforce"), default="advisory")
+    policy.add_argument("--dry-run", action="store_true")
+    policy.add_argument("--format", choices=("text", "json"), default="text")
+    policy.add_argument(
+        "--show-paths",
+        action="store_true",
+        help="include bounded raw path samples in policy audit output",
+    )
+    policy.add_argument(
+        "--fail-on-fallback",
+        action="store_true",
+        help="return exit 1 when policy audit finds generic fallback paths",
+    )
+    policy.add_argument(
+        "--max-files",
+        type=int,
+        default=DEFAULT_MAX_TRACKED_FILES,
+        help="maximum tracked paths accepted by policy audit",
+    )
+    policy.add_argument("--baseline", help="explicit baseline policy for replay")
+    policy.add_argument("--candidate", help="explicit candidate policy for replay")
+    policy.add_argument(
+        "--ledger",
+        action="append",
+        help="hash-chained events.jsonl to replay; defaults to current workspace state",
+    )
+    policy.add_argument("--state-dir", help="private state root used for replay discovery")
+    policy.add_argument(
+        "--fail-on-change",
+        action="store_true",
+        help="return exit 1 when a replayed decision changes",
+    )
+    policy.add_argument(
+        "--fail-on-indeterminate",
+        action="store_true",
+        help="return exit 1 when a replay cannot produce an exact decision",
+    )
+
+    ci = subparsers.add_parser("ci", help="create and verify commit-bound CI evidence")
+    ci_actions = ci.add_subparsers(dest="ci_action", required=True)
+
+    ci_trust = ci_actions.add_parser("trust-init", help="create one CI trust issuer")
+    ci_trust.add_argument("--issuer", required=True)
+    ci_trust.add_argument(
+        "--kind",
+        choices=("github-attestation", "hmac-sha256"),
+        required=True,
+    )
+    ci_trust.add_argument(
+        "--provider",
+        choices=("generic", "github-actions", "gitlab-ci"),
+    )
+    ci_trust.add_argument("--repository", required=True)
+    ci_trust.add_argument("--check-id", action="append", required=True)
+    ci_trust.add_argument("--max-age-seconds", type=int, default=86_400)
+    ci_trust.add_argument("--hmac-key-file")
+    ci_trust.add_argument("--signer-workflow")
+    ci_trust.add_argument("--source-ref")
+    ci_trust.add_argument("--require-protected-ref", action="store_true")
+    ci_trust.add_argument("--allow-self-hosted-runners", action="store_true")
+    ci_trust.add_argument("--dry-run", action="store_true")
+    ci_trust.add_argument("--format", choices=("text", "json"), default="text")
+
+    ci_emit = ci_actions.add_parser("emit", help="write a bounded CI evidence artifact")
+    ci_emit.add_argument("--check", action="append", required=True)
+    ci_emit.add_argument(
+        "--provider",
+        choices=("auto", "generic", "github-actions", "gitlab-ci"),
+        default="auto",
+    )
+    ci_emit.add_argument("--repository")
+    ci_emit.add_argument("--commit")
+    ci_emit.add_argument("--run-id")
+    ci_emit.add_argument("--run-attempt")
+    ci_emit.add_argument("--ref")
+    ci_emit.add_argument("--hmac-key-file")
+    ci_emit.add_argument("--output", required=True)
+    ci_emit.add_argument("--format", choices=("text", "json"), default="text")
+
+    ci_verify = ci_actions.add_parser("verify", help="verify and privately import CI evidence")
+    ci_verify.add_argument("evidence")
+    ci_verify.add_argument("--issuer", required=True)
+    ci_verify.add_argument("--hmac-key-file")
+    ci_verify.add_argument("--bundle")
+    ci_verify.add_argument("--state-dir")
+    ci_verify.add_argument("--format", choices=("text", "json"), default="text")
+
+    ci_status = ci_actions.add_parser("status", help="show valid CI evidence for current commit")
+    ci_status.add_argument("--state-dir")
+    ci_status.add_argument("--format", choices=("text", "json"), default="text")
+
+    hook = subparsers.add_parser("hook", help=argparse.SUPPRESS)
+    hook.add_argument("--agent", choices=("claude-code", "codex"), required=True)
+    hook.add_argument("--integration", default=HOOK_INTEGRATION_ID, help=argparse.SUPPRESS)
+    hook.add_argument("--state-dir", help=argparse.SUPPRESS)
+    return parser
+
+
+def _inspect(args: argparse.Namespace) -> int:
+    if args.source and args.last:
+        raise ValueError("provide a source path or --last, not both")
+    source = Path(args.source).expanduser() if args.source else None
+    agent = args.agent
+    if source is None:
+        candidate = latest_session(
+            agent=agent,
+            include_subagents=bool(args.include_subagents),
+        )
+        source = candidate.path
+        if agent == "auto":
+            agent = candidate.agent
+    trace = parse_session(source, agent=agent)
+    key = load_hmac_key(args.hmac_key_file) if args.hmac_key_file else None
+    report = build_report(trace, hmac_key=key)
+    if args.output:
+        output = write_report_bundle(args.output, report)
+        print(f"Report bundle written: {output}")
+        print(render_text(report), end="")
+    else:
+        renderers = {
+            "text": render_text,
+            "json": render_json,
+            "markdown": render_markdown,
+            "html": render_html,
+        }
+        print(renderers[args.format](report), end="")
+    if args.fail_on == "none":
+        return EXIT_OK
+    findings = report.to_dict().get("findings")
+    threshold = SEVERITY_ORDER[args.fail_on]
+    if isinstance(findings, list) and any(
+        isinstance(item, Mapping)
+        and SEVERITY_ORDER.get(str(item.get("severity")), -1) >= threshold
+        for item in findings
+    ):
+        return EXIT_FINDINGS
+    return EXIT_OK
+
+
+def _doctor(args: argparse.Namespace) -> int:
+    result = run_doctor()
+    output = (
+        json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if args.format == "json"
+        else render_doctor_text(result)
+    )
+    print(output, end="")
+    return EXIT_INPUT if result.get("status") == "fail" else EXIT_OK
+
+
+def _compare(args: argparse.Namespace) -> int:
+    left_key = load_hmac_key(args.left_hmac_key_file) if args.left_hmac_key_file else None
+    right_key = load_hmac_key(args.right_hmac_key_file) if args.right_hmac_key_file else None
+    result = compare_reports(
+        load_or_analyze(args.left, key=left_key),
+        load_or_analyze(args.right, key=right_key),
+        left_key=left_key,
+        right_key=right_key,
+    )
+    output = (
+        json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if args.format == "json"
+        else render_comparison_text(result)
+    )
+    if args.output:
+        write_output(args.output, output)
+        print(f"Comparison written: {args.output}")
+    else:
+        print(output, end="")
+    return EXIT_OK
+
+
+def _verify(args: argparse.Namespace) -> int:
+    report = load_report(args.report)
+    key = load_hmac_key(args.hmac_key_file) if args.hmac_key_file else None
+    valid, issues = verify_report(report, key=key)
+    source_valid: bool | None = None
+    if args.source:
+        integrity = report.get("integrity")
+        expected = integrity.get("source_sha256") if isinstance(integrity, Mapping) else None
+        source_valid = isinstance(expected, str) and source_matches(args.source, expected)
+        if not source_valid:
+            issues = (*issues, "source_digest_mismatch")
+            valid = False
+    result = {
+        "schema": "sessionsleuth.verification.v1",
+        "status": "verified" if valid else "failed",
+        "issues": list(issues),
+        "source_verified": source_valid,
+        "scope": "internal-integrity-not-source-authenticity",
+    }
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    elif valid:
+        print("VERIFIED: report integrity is intact.")
+        if source_valid:
+            print("VERIFIED: source SHA-256 matches the report.")
+        print("Scope: internal integrity; source producer authenticity is not established.")
+    else:
+        print(f"FAILED: {', '.join(issues)}")
+    return EXIT_OK if valid else EXIT_INTEGRITY
+
+
+def _rules(args: argparse.Namespace) -> int:
+    if args.format == "json":
+        print(json.dumps(RULE_CATALOG, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        for item in RULE_CATALOG:
+            print(f"{item['rule_id']}  {item['category']:<24} {item['title']}")
+    return EXIT_OK
+
+
+def _schema(args: argparse.Namespace) -> int:
+    print(render_schema(args.name), end="")
+    return EXIT_OK
+
+
+def _selected_agents(value: str, *, installed_only: bool) -> tuple[str, ...]:
+    if value == "auto":
+        agents = detected_agents() if installed_only else ("claude-code", "codex")
+        if not agents:
+            raise ValueError("no supported Claude Code or Codex executable was detected")
+        return agents
+    return ("claude-code" if value == "claude" else value,)
+
+
+def _print_operation(value: Mapping[str, object], *, output_format: str) -> None:
+    if output_format == "json":
+        print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
+        return
+    action = str(value.get("action", "operation")).upper()
+    results = value.get("integrations")
+    if isinstance(results, list):
+        for result in results:
+            if not isinstance(result, Mapping):
+                continue
+            state = "changed" if result.get("changed") else "unchanged"
+            print(f"{action}: {result.get('agent')} {state}: {result.get('config_path')}")
+            if result.get("backup_path"):
+                print(f"  backup: {result.get('backup_path')}")
+    policy = value.get("policy")
+    if isinstance(policy, Mapping):
+        state = "created" if policy.get("changed") else "existing"
+        print(f"POLICY: {state}: {policy.get('path')}")
+    if value.get("trust_required") is True:
+        print("TRUST: restart the agent and approve the project directory and hook definition.")
+
+
+def _setup(args: argparse.Namespace) -> int:
+    workspace = resolve_workspace(Path.cwd())
+    integrations = [
+        install_hooks(
+            agent,
+            scope=args.scope,
+            workspace=workspace,
+            dry_run=bool(args.dry_run),
+        ).to_dict()
+        for agent in _selected_agents(args.agent, installed_only=True)
+    ]
+    policy_result: dict[str, object] | None = None
+    if not args.skip_policy:
+        path, policy, changed = write_suggested_policy(
+            workspace,
+            mode=args.mode,
+            dry_run=bool(args.dry_run),
+        )
+        policy_result = {
+            "path": str(path),
+            "changed": changed,
+            "mode": policy.mode,
+            "sha256": policy.sha256,
+        }
+    result: dict[str, object] = {
+        "schema": "sessionsleuth.setup-result.v1",
+        "action": "setup-dry-run" if args.dry_run else "setup",
+        "workspace": str(workspace),
+        "integrations": integrations,
+        "policy": policy_result,
+        "trust_required": True,
+    }
+    _print_operation(result, output_format=args.format)
+    return EXIT_OK
+
+
+def _uninstall(args: argparse.Namespace) -> int:
+    workspace = resolve_workspace(Path.cwd())
+    integrations = [
+        uninstall_hooks(
+            agent,
+            scope=args.scope,
+            workspace=workspace,
+            dry_run=bool(args.dry_run),
+        ).to_dict()
+        for agent in _selected_agents(args.agent, installed_only=False)
+    ]
+    result: dict[str, object] = {
+        "schema": "sessionsleuth.setup-result.v1",
+        "action": "uninstall-dry-run" if args.dry_run else "uninstall",
+        "workspace": str(workspace),
+        "integrations": integrations,
+        "policy_retained": True,
+    }
+    _print_operation(result, output_format=args.format)
+    return EXIT_OK
+
+
+def _status(args: argparse.Namespace) -> int:
+    workspace = resolve_workspace(Path.cwd())
+    integrations = [
+        hook_status(agent, scope=args.scope, workspace=workspace)
+        for agent in _selected_agents(args.agent, installed_only=False)
+    ]
+    receipt = latest_receipt(workspace, root=args.state_dir)
+    result = {
+        "schema": "sessionsleuth.gate-status.v1",
+        "workspace": str(workspace),
+        "integrations": integrations,
+        "latest_receipt": receipt,
+    }
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        return EXIT_OK
+    for item in integrations:
+        state = "installed" if item["installed"] else "not-installed"
+        print(f"{item['agent']}: {state} ({item['config_path']})")
+    if receipt is None:
+        print("Latest gate receipt: none")
+    else:
+        print(f"Latest gate receipt: {str(receipt.get('verdict', 'unknown')).upper()}")
+        reasons = receipt.get("reason_codes")
+        if isinstance(reasons, list) and reasons:
+            print(f"Reasons: {', '.join(str(item) for item in reasons)}")
+        print(f"Policy SHA-256: {receipt.get('policy_sha256')}")
+    return EXIT_OK
+
+
+def _review(args: argparse.Namespace) -> int:
+    workspace = resolve_workspace(Path.cwd())
+    if args.goal_id:
+        if args.title or args.criterion or args.constraint or args.worker != "auto":
+            raise DelegationError(
+                "invalid_review_arguments",
+                "--goal-id cannot be combined with new-goal metadata",
+            )
+        goal = load_goal(workspace, args.goal_id, state_root=args.state_dir)
+    else:
+        objective = args.goal if args.goal is not None else read_goal_file(args.goal_file)
+        goal = create_goal(
+            workspace,
+            objective=objective,
+            criteria=args.criterion,
+            constraints=args.constraint,
+            title=args.title,
+            worker_agent=args.worker,
+            state_root=args.state_dir,
+        )
+    try:
+        receipt = review_goal(
+            workspace,
+            goal,
+            reviewer=args.reviewer,
+            model=args.model,
+            timeout_seconds=args.timeout,
+            max_budget_usd=args.max_budget_usd,
+            state_root=args.state_dir,
+        )
+    except DelegationError as exc:
+        raise DelegationError(
+            exc.code,
+            f"{exc}; delegation goal remains pending as {goal['goal_id']}",
+        ) from exc
+    if args.format == "json":
+        print(json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(render_review_text(goal, receipt), end="")
+    return EXIT_OK if receipt["verdict"] == "pass" else EXIT_FINDINGS
+
+
+def _inbox(args: argparse.Namespace) -> int:
+    result = delegation_inbox(Path.cwd(), state_root=args.state_dir)
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(render_inbox_text(result), end="")
+    return EXIT_OK
+
+
+def _audit_session(args: argparse.Namespace) -> int:
+    audit = audit_sessions(
+        args.workspace,
+        args.source,
+        agent=args.agent,
+        extractor=args.extractor,
+        reviewer=args.reviewer,
+        extractor_model=args.extractor_model,
+        reviewer_model=args.reviewer_model,
+        timeout_seconds=args.timeout,
+        max_budget_usd=args.max_budget_usd,
+        state_root=args.state_dir,
+    )
+    if args.format == "json":
+        print(json.dumps(audit, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(render_session_audit_text(audit), end="")
+    return EXIT_OK if audit["verdict"] == "pass" else EXIT_FINDINGS
+
+
+def _policy(args: argparse.Namespace) -> int:
+    if args.action == "replay":
+        if not args.baseline or not args.candidate:
+            raise ValueError(
+                "policy replay requires --baseline and --candidate"
+            )
+        baseline = load_policy_file(args.baseline)
+        candidate = load_policy_file(args.candidate)
+        ledger_paths = tuple(args.ledger or ())
+        if not ledger_paths:
+            workspace = resolve_workspace(Path.cwd())
+            ledger_paths = discover_evidence_ledgers(
+                workspace,
+                root=args.state_dir,
+            )
+        if not ledger_paths:
+            raise ValueError("no completion-gate ledgers were found for policy replay")
+        replay = replay_gate_policy(baseline, candidate, ledger_paths)
+        if args.format == "json":
+            print(json.dumps(replay, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(render_policy_replay_text(replay), end="")
+        summary = replay["summary"]
+        changed = summary["changed_decision_count"]
+        indeterminate = summary["indeterminate_decision_count"]
+        no_decisions = replay["status"] == "no-decisions"
+        should_fail = (args.fail_on_change and changed) or (
+            args.fail_on_indeterminate and (indeterminate or no_decisions)
+        )
+        return EXIT_FINDINGS if should_fail else EXIT_OK
+    workspace = resolve_workspace(Path.cwd())
+    if args.action == "audit":
+        report = audit_policy_coverage(
+            workspace,
+            show_paths=bool(args.show_paths),
+            max_files=args.max_files,
+        )
+        if args.format == "json":
+            print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(render_policy_audit_text(report), end="")
+        coverage = report["coverage"]
+        fallback_count = coverage["generic_fallback"]
+        return EXIT_FINDINGS if args.fail_on_fallback and fallback_count else EXIT_OK
+    result: dict[str, object]
+    if args.action == "init":
+        path, policy, changed = write_suggested_policy(
+            workspace,
+            mode=args.mode,
+            dry_run=bool(args.dry_run),
+        )
+        result = {
+            "schema": "sessionsleuth.policy-operation.v1",
+            "action": "init-dry-run" if args.dry_run else "init",
+            "path": str(path),
+            "changed": changed,
+            "policy": policy_document(policy),
+            "sha256": policy.sha256,
+        }
+    else:
+        policy = load_policy(workspace)
+        result = {
+            "schema": "sessionsleuth.policy-operation.v1",
+            "action": args.action,
+            "path": str(policy.path) if policy.path else None,
+            "source": policy.source,
+            "policy": policy_document(policy),
+            "sha256": policy.sha256,
+        }
+    if args.format == "json" or args.action == "show":
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    elif args.action == "validate":
+        print(f"VALID: {result['path'] or 'built-in advisory default'}")
+        print(f"Policy SHA-256: {result['sha256']}")
+    else:
+        state = "created" if result.get("changed") else "existing"
+        print(f"POLICY: {state}: {result['path']}")
+    return EXIT_OK
+
+
+def _ci(args: argparse.Namespace) -> int:
+    workspace = resolve_workspace(Path.cwd())
+    if args.ci_action == "trust-init":
+        key = load_hmac_key(args.hmac_key_file) if args.hmac_key_file else None
+        if args.kind == "hmac-sha256" and key is None:
+            raise ValueError("--hmac-key-file is required for an HMAC trust issuer")
+        if args.kind == "github-attestation" and key is not None:
+            raise ValueError("GitHub attestation trust does not use --hmac-key-file")
+        provider = args.provider or (
+            "github-actions" if args.kind == "github-attestation" else "generic"
+        )
+        issuer = make_ci_trust_issuer(
+            issuer_id=args.issuer,
+            kind=args.kind,
+            provider=provider,
+            repository=args.repository,
+            check_ids=tuple(args.check_id),
+            max_age_seconds=args.max_age_seconds,
+            key_id=hmac_key_id(key) if key is not None else None,
+            signer_workflow=args.signer_workflow,
+            source_ref=args.source_ref,
+            require_protected_ref=bool(args.require_protected_ref),
+            deny_self_hosted_runners=(
+                not args.allow_self_hosted_runners
+                if args.kind == "github-attestation"
+                else False
+            ),
+        )
+        path, trust_policy, changed = write_ci_trust(
+            workspace,
+            issuer,
+            dry_run=bool(args.dry_run),
+        )
+        result: dict[str, object] = {
+            "schema": "sessionsleuth.ci-trust-operation.v1",
+            "action": "trust-init-dry-run" if args.dry_run else "trust-init",
+            "path": str(path),
+            "changed": changed,
+            "trust": trust_policy_document(trust_policy),
+            "sha256": trust_policy.sha256,
+        }
+        if args.format == "json":
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            state = "created" if changed else "existing"
+            print(f"CI TRUST: {state}: {path}")
+            print(f"Trust SHA-256: {trust_policy.sha256}")
+        return EXIT_OK
+    if args.ci_action == "emit":
+        key = load_hmac_key(args.hmac_key_file) if args.hmac_key_file else None
+        evidence = create_ci_evidence(
+            workspace,
+            checks=parse_check_specs(tuple(args.check)),
+            provider=args.provider,
+            repository=args.repository,
+            commit_sha=args.commit,
+            run_id=args.run_id,
+            run_attempt=args.run_attempt,
+            ref=args.ref,
+            key=key,
+        )
+        output = write_output(
+            args.output,
+            json.dumps(evidence, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        )
+        result = {
+            "schema": "sessionsleuth.ci-operation.v1",
+            "action": "emit",
+            "output": str(output),
+            "provider": evidence["provider"],
+            "commit_sha": evidence["commit_sha"],
+            "policy_sha256": evidence["policy_sha256"],
+            "check_ids": [item["id"] for item in evidence["checks"]],
+            "integrity": evidence["integrity"]["algorithm"],
+        }
+        if args.format == "json":
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(f"CI EVIDENCE: written: {output}")
+            print(f"Commit: {evidence['commit_sha']}")
+            print(f"Integrity: {evidence['integrity']['algorithm']}")
+        return EXIT_OK
+    if args.ci_action == "verify":
+        key = load_hmac_key(args.hmac_key_file) if args.hmac_key_file else None
+        trust = load_ci_trust(workspace)
+        receipt, path = verify_and_store_ci_evidence(
+            workspace,
+            args.evidence,
+            trust=trust,
+            issuer_id=args.issuer,
+            key=key,
+            bundle=args.bundle,
+            state_root=args.state_dir,
+        )
+        result = {
+            "schema": "sessionsleuth.ci-operation.v1",
+            "action": "verify",
+            "receipt_path": str(path),
+            "receipt": receipt,
+        }
+        if args.format == "json":
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(f"CI EVIDENCE: VERIFIED ({receipt['verification_kind']})")
+            print(f"Checks: {', '.join(receipt['successful_check_ids'])}")
+            print(f"Receipt SHA-256: {receipt['receipt_sha256']}")
+        return EXIT_OK
+    gate_policy = load_policy(workspace)
+    trust = load_ci_trust(workspace)
+    result = ci_status_document(
+        workspace,
+        policy=gate_policy,
+        trust=trust,
+        commit_sha=git_head(workspace),
+        state_root=args.state_dir,
+    )
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(render_ci_status_text(result), end="")
+    return EXIT_OK
+
+
+def _hook(args: argparse.Namespace) -> int:
+    if args.integration != HOOK_INTEGRATION_ID:
+        raise ValueError("unsupported SessionSleuth hook integration id")
+    stream = getattr(sys.stdin, "buffer", sys.stdin)
+    raw = stream.read(MAX_HOOK_INPUT_BYTES + 1)
+    if isinstance(raw, str):
+        raw = raw.encode("utf-8")
+    if len(raw) > MAX_HOOK_INPUT_BYTES:
+        raise ValueError("hook input exceeds the bounded size")
+    try:
+        payload = loads_strict(raw.decode("utf-8"))
+    except (UnicodeDecodeError, StrictJsonError) as exc:
+        raise ValueError("hook input is not strict UTF-8 JSON") from exc
+    if not isinstance(payload, Mapping):
+        raise ValueError("hook input must be a JSON object")
+    output = handle_hook(payload, agent=args.agent, state_root=args.state_dir)
+    if output is not None:
+        print(json.dumps(output, ensure_ascii=False, separators=(",", ":")))
+    return EXIT_OK
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    handlers = {
+        "inspect": _inspect,
+        "doctor": _doctor,
+        "compare": _compare,
+        "verify": _verify,
+        "rules": _rules,
+        "schema": _schema,
+        "setup": _setup,
+        "uninstall": _uninstall,
+        "status": _status,
+        "review": _review,
+        "audit-session": _audit_session,
+        "inbox": _inbox,
+        "policy": _policy,
+        "ci": _ci,
+        "hook": _hook,
+    }
+    try:
+        return handlers[args.command](args)
+    except (OSError, ValueError) as exc:
+        code = getattr(exc, "code", type(exc).__name__)
+        print(f"sessionsleuth: {code}: {exc}", file=sys.stderr)
+        return EXIT_INPUT
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

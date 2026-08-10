@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:gate-policy-replay:v1",
+  "title": "SessionSleuth completion-gate policy replay v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generated_at",
+    "status",
+    "baseline_policy_sha256",
+    "candidate_policy_sha256",
+    "policy_delta",
+    "summary",
+    "ledgers",
+    "limits",
+    "privacy",
+    "limitations"
+  ],
+  "properties": {
+    "schema": {"const": "sessionsleuth.gate-policy-replay.v1"},
+    "generated_at": {"type": "string", "minLength": 1},
+    "status": {"enum": ["unchanged", "changed", "indeterminate", "no-decisions"]},
+    "baseline_policy_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "candidate_policy_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "policy_delta": {"$ref": "#/$defs/policy_delta"},
+    "summary": {"$ref": "#/$defs/summary"},
+    "ledgers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {"$ref": "#/$defs/ledger"}
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_ledgers",
+        "max_ledger_bytes",
+        "max_event_bytes",
+        "max_work_units",
+        "estimated_work_units"
+      ],
+      "properties": {
+        "max_ledgers": {"const": 64},
+        "max_ledger_bytes": {"const": 16777216},
+        "max_event_bytes": {"const": 262144},
+        "max_work_units": {"const": 2000000},
+        "estimated_work_units": {"type": "integer", "minimum": 0, "maximum": 2000000}
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ledger_paths_included", "raw_paths_included", "raw_commands_included"],
+      "properties": {
+        "ledger_paths_included": {"const": false},
+        "raw_paths_included": {"const": false},
+        "raw_commands_included": {"const": false}
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    }
+  },
+  "$defs": {
+    "verdict_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pass", "advisory", "block", "needs_review"],
+      "properties": {
+        "pass": {"type": "integer", "minimum": 0},
+        "advisory": {"type": "integer", "minimum": 0},
+        "block": {"type": "integer", "minimum": 0},
+        "needs_review": {"type": "integer", "minimum": 0}
+      }
+    },
+    "policy_delta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseline_mode",
+        "candidate_mode",
+        "mode_changed",
+        "baseline_max_retries",
+        "candidate_max_retries",
+        "max_retries_changed",
+        "required_check_ids_changed",
+        "path_mapping_changed",
+        "command_mapping_changed",
+        "baseline_path_contract_sha256",
+        "candidate_path_contract_sha256",
+        "baseline_command_contract_sha256",
+        "candidate_command_contract_sha256",
+        "replayability",
+        "reason_codes"
+      ],
+      "properties": {
+        "baseline_mode": {"enum": ["advisory", "enforce"]},
+        "candidate_mode": {"enum": ["advisory", "enforce"]},
+        "mode_changed": {"type": "boolean"},
+        "baseline_max_retries": {"type": "integer", "minimum": 1, "maximum": 8},
+        "candidate_max_retries": {"type": "integer", "minimum": 1, "maximum": 8},
+        "max_retries_changed": {"type": "boolean"},
+        "required_check_ids_changed": {"type": "boolean"},
+        "path_mapping_changed": {"type": "boolean"},
+        "command_mapping_changed": {"type": "boolean"},
+        "baseline_path_contract_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "candidate_path_contract_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "baseline_command_contract_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "candidate_command_contract_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "replayability": {"enum": ["exact", "indeterminate"]},
+        "reason_codes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ledger_count",
+        "no_decision_ledger_count",
+        "decision_count",
+        "unchanged_decision_count",
+        "changed_decision_count",
+        "indeterminate_decision_count",
+        "observed_verdict_counts",
+        "candidate_verdict_counts"
+      ],
+      "properties": {
+        "ledger_count": {"type": "integer", "minimum": 1, "maximum": 64},
+        "no_decision_ledger_count": {"type": "integer", "minimum": 0, "maximum": 64},
+        "decision_count": {"type": "integer", "minimum": 0},
+        "unchanged_decision_count": {"type": "integer", "minimum": 0},
+        "changed_decision_count": {"type": "integer", "minimum": 0},
+        "indeterminate_decision_count": {"type": "integer", "minimum": 0},
+        "observed_verdict_counts": {"$ref": "#/$defs/verdict_counts"},
+        "candidate_verdict_counts": {"$ref": "#/$defs/verdict_counts"}
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sequence",
+        "status",
+        "reason_codes",
+        "observed_verdict",
+        "candidate_verdict",
+        "observed_reason_codes",
+        "candidate_reason_codes",
+        "observed_missing_check_ids",
+        "candidate_missing_check_ids",
+        "observed_retry_count",
+        "candidate_retry_count"
+      ],
+      "properties": {
+        "sequence": {"type": "integer", "minimum": 1},
+        "status": {"enum": ["unchanged", "changed", "indeterminate"]},
+        "reason_codes": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+        "observed_verdict": {"enum": ["pass", "advisory", "block", "needs_review", null]},
+        "candidate_verdict": {"enum": ["pass", "advisory", "block", "needs_review", null]},
+        "observed_reason_codes": {"type": "array", "items": {"type": "string"}},
+        "candidate_reason_codes": {
+          "oneOf": [
+            {"type": "array", "items": {"type": "string"}},
+            {"type": "null"}
+          ]
+        },
+        "observed_missing_check_ids": {"type": "array", "items": {"type": "string"}},
+        "candidate_missing_check_ids": {
+          "oneOf": [
+            {"type": "array", "items": {"type": "string"}},
+            {"type": "null"}
+          ]
+        },
+        "observed_retry_count": {"type": ["integer", "null"], "minimum": 0},
+        "candidate_retry_count": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "ledger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ledger_sha256",
+        "workspace_sha256",
+        "session_sha256",
+        "agent",
+        "event_count",
+        "decision_count",
+        "status",
+        "decisions"
+      ],
+      "properties": {
+        "ledger_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "workspace_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "session_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "agent": {"enum": ["claude-code", "codex"]},
+        "event_count": {"type": "integer", "minimum": 1, "maximum": 100000},
+        "decision_count": {"type": "integer", "minimum": 0, "maximum": 100000},
+        "status": {"enum": ["unchanged", "changed", "indeterminate", "no-decisions"]},
+        "decisions": {
+          "type": "array",
+          "maxItems": 100000,
+          "items": {"$ref": "#/$defs/decision"}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:ci-status:v1",
+  "title": "SessionSleuth CI status v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "commit_sha",
+    "policy_sha256",
+    "trust_policy_sha256",
+    "trusted_issuer_count",
+    "workspace_clean",
+    "gate_eligible",
+    "valid_receipts"
+  ],
+  "properties": {
+    "schema": {"const": "sessionsleuth.ci-status.v1"},
+    "commit_sha": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"},
+    "policy_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "trust_policy_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "trusted_issuer_count": {"type": "integer", "minimum": 0, "maximum": 32},
+    "workspace_clean": {"type": "boolean"},
+    "gate_eligible": {"type": "boolean"},
+    "valid_receipts": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issuer_id", "check_ids", "receipt_sha256"],
+        "properties": {
+          "issuer_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+          "check_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}
+          },
+          "receipt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:gate-policy:v1",
+  "title": "SessionSleuth completion-gate policy v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "mode", "max_retries", "allow_unverified_paths", "checks"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.gate-policy.v1"},
+    "mode": {"enum": ["advisory", "enforce"]},
+    "max_retries": {"type": "integer", "minimum": 1, "maximum": 8},
+    "allow_unverified_paths": {
+      "type": "array",
+      "maxItems": 128,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 512}
+    },
+    "checks": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "command", "paths", "required"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+          "command": {"type": "string", "minLength": 1, "maxLength": 2048},
+          "paths": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1, "maxLength": 512}
+          },
+          "required": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

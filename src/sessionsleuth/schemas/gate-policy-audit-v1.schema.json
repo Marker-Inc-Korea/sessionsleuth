@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:gate-policy-audit:v1",
+  "title": "SessionSleuth completion-gate policy coverage audit v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generated_at",
+    "status",
+    "policy_sha256",
+    "policy_source",
+    "workspace_sha256",
+    "tracked_file_count",
+    "coverage",
+    "checks",
+    "generic_fallback_samples",
+    "limits",
+    "privacy"
+  ],
+  "properties": {
+    "schema": {"const": "sessionsleuth.gate-policy-audit.v1"},
+    "generated_at": {"type": "string", "minLength": 1},
+    "status": {"enum": ["pass", "warn"]},
+    "policy_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "policy_source": {"enum": ["file", "default"]},
+    "workspace_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "tracked_file_count": {"type": "integer", "minimum": 0, "maximum": 100000},
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "explicit_required",
+        "exempt",
+        "generic_fallback",
+        "explicit_coverage_percent"
+      ],
+      "properties": {
+        "explicit_required": {"type": "integer", "minimum": 0},
+        "exempt": {"type": "integer", "minimum": 0},
+        "generic_fallback": {"type": "integer", "minimum": 0},
+        "explicit_coverage_percent": {"type": "number", "minimum": 0, "maximum": 100}
+      }
+    },
+    "checks": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["check_id", "matched_file_count"],
+        "properties": {
+          "check_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+          "matched_file_count": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "generic_fallback_samples": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path_sha256"],
+        "properties": {
+          "path_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "path": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_files", "max_path_bytes", "max_samples", "git_timeout_seconds"],
+      "properties": {
+        "max_files": {"type": "integer", "minimum": 1, "maximum": 100000},
+        "max_path_bytes": {"const": 8388608},
+        "max_samples": {"const": 50},
+        "git_timeout_seconds": {"const": 5.0}
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["raw_paths_included"],
+      "properties": {
+        "raw_paths_included": {"type": "boolean"}
+      }
+    }
+  }
+}

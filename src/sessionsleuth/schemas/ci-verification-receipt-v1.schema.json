@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:ci-verification-receipt:v1",
+  "title": "SessionSleuth CI verification receipt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "verified_at",
+    "expires_at",
+    "workspace_sha256",
+    "issuer_id",
+    "trust_policy_sha256",
+    "artifact_sha256",
+    "evidence_body_sha256",
+    "provider",
+    "commit_sha",
+    "policy_sha256",
+    "successful_check_ids",
+    "verification_kind",
+    "verification_proof_sha256",
+    "receipt_sha256"
+  ],
+  "properties": {
+    "schema": {"const": "sessionsleuth.ci-verification-receipt.v1"},
+    "verified_at": {"type": "string", "minLength": 1, "maxLength": 64},
+    "expires_at": {"type": "string", "minLength": 1, "maxLength": 64},
+    "workspace_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "issuer_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+    "trust_policy_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "artifact_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "evidence_body_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "provider": {"enum": ["generic", "github-actions", "gitlab-ci"]},
+    "commit_sha": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+    "policy_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "successful_check_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}
+    },
+    "verification_kind": {"enum": ["github-attestation", "hmac-sha256"]},
+    "verification_proof_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "receipt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

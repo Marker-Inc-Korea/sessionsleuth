@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:forensic-report:v1",
+  "title": "SessionSleuth forensic report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "tool", "generated_at", "analysis", "session", "findings", "assurance", "integrity"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.forensic-report.v1"},
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"const": "SessionSleuth"},
+        "version": {"type": "string", "minLength": 1}
+      }
+    },
+    "generated_at": {"type": "string", "minLength": 1},
+    "analysis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "model_used", "raw_content_stored", "highest_severity", "finding_count", "metrics", "limitations"],
+      "properties": {
+        "mode": {"const": "deterministic"},
+        "model_used": {"const": false},
+        "raw_content_stored": {"const": false},
+        "highest_severity": {"$ref": "#/$defs/severity"},
+        "finding_count": {"type": "integer", "minimum": 0},
+        "metrics": {"type": "object"},
+        "limitations": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agent", "session_id", "source", "workspace", "agent_version", "model", "completeness", "parser", "warnings", "events"],
+      "properties": {
+        "agent": {"enum": ["claude-code", "codex", "unknown"]},
+        "session_id": {"type": "string", "minLength": 1},
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "size_bytes", "sha256", "modified_at", "acquired_at"],
+          "properties": {
+            "name": {"type": "string"},
+            "size_bytes": {"type": "integer", "minimum": 0},
+            "sha256": {"$ref": "#/$defs/sha256"},
+            "modified_at": {"type": "string"},
+            "acquired_at": {"type": "string"}
+          }
+        },
+        "workspace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "locator_sha256"],
+          "properties": {
+            "name": {"type": ["string", "null"]},
+            "locator_sha256": {
+              "anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]
+            }
+          }
+        },
+        "agent_version": {"type": ["string", "null"]},
+        "model": {"type": ["string", "null"]},
+        "completeness": {"enum": ["complete", "partial"]},
+        "parser": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["valid_source_records", "recognized_records", "coverage", "unsupported_record_types"],
+          "properties": {
+            "valid_source_records": {"type": "integer", "minimum": 0},
+            "recognized_records": {"type": "integer", "minimum": 0},
+            "coverage": {"type": "number", "minimum": 0, "maximum": 1},
+            "unsupported_record_types": {
+              "type": "object",
+              "additionalProperties": {"type": "integer", "minimum": 1}
+            }
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message", "source_line"],
+            "properties": {
+              "code": {"type": "string"},
+              "message": {"type": "string"},
+              "source_line": {"type": ["integer", "null"], "minimum": 1}
+            }
+          }
+        },
+        "events": {"type": "array", "items": {"$ref": "event-v1.schema.json"}}
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule_id", "title", "category", "severity", "basis", "confidence", "summary", "evidence_ids", "remediation", "metadata", "finding_id"],
+        "properties": {
+          "rule_id": {"type": "string", "pattern": "^(SEC|REL)[0-9]{3}$"},
+          "title": {"type": "string"},
+          "category": {"type": "string"},
+          "severity": {"$ref": "#/$defs/severity"},
+          "basis": {"enum": ["fact", "inference"]},
+          "confidence": {"enum": ["certain", "high", "medium", "low"]},
+          "summary": {"type": "string"},
+          "evidence_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+          "remediation": {"type": "string"},
+          "metadata": {"type": "object"},
+          "finding_id": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "assurance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["report_seal", "scope", "source_producer_authenticated"],
+      "properties": {
+        "report_seal": {"enum": ["digest-only", "hmac-sha256"]},
+        "scope": {"const": "internal-integrity-not-source-authenticity"},
+        "source_producer_authenticated": {"const": false}
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "source_sha256", "event_chain_head", "report_body_sha256", "hmac_key_id", "hmac_sha256", "scope"],
+      "properties": {
+        "algorithm": {"const": "sha256-chain-v1"},
+        "source_sha256": {"$ref": "#/$defs/sha256"},
+        "event_chain_head": {
+          "anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]
+        },
+        "report_body_sha256": {"$ref": "#/$defs/sha256"},
+        "hmac_key_id": {"type": ["string", "null"]},
+        "hmac_sha256": {
+          "anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]
+        },
+        "scope": {"const": "internal-integrity-not-source-authenticity"}
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "severity": {"enum": ["info", "low", "medium", "high", "critical"]}
+  }
+}
