@@ -11,7 +11,7 @@ import shlex
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from .jsonutil import StrictJsonError, loads_strict
 
@@ -20,6 +20,8 @@ POLICY_RELATIVE_PATH = Path(".sessionsleuth/policy.json")
 MAX_POLICY_BYTES = 256 * 1024
 _ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _MODES = frozenset({"advisory", "enforce"})
+_SESSION_AUDIT_MODES = frozenset({"off", "advisory", "enforce"})
+_SESSION_AUDIT_AGENTS = frozenset({"auto", "codex", "claude-code"})
 _TOP_LEVEL_KEYS = frozenset(
     {
         "schema",
@@ -27,9 +29,20 @@ _TOP_LEVEL_KEYS = frozenset(
         "max_retries",
         "allow_unverified_paths",
         "checks",
+        "session_audit",
     }
 )
 _CHECK_KEYS = frozenset({"id", "command", "paths", "required"})
+_SESSION_AUDIT_KEYS = frozenset(
+    {
+        "mode",
+        "max_retries",
+        "timeout_seconds",
+        "max_budget_usd",
+        "extractor",
+        "reviewer",
+    }
+)
 PathCoverage = Literal["explicit_required", "exempt", "generic_fallback"]
 
 
@@ -50,11 +63,27 @@ class CheckPolicy:
 
 
 @dataclass(frozen=True)
+class SessionAuditGatePolicy:
+    mode: Literal["off", "advisory", "enforce"]
+    max_retries: int
+    timeout_seconds: int
+    max_budget_usd: float
+    extractor: Literal["auto", "codex", "claude-code"]
+    reviewer: Literal["auto", "codex", "claude-code"]
+    configured: bool
+
+    @property
+    def enabled(self) -> bool:
+        return self.mode != "off"
+
+
+@dataclass(frozen=True)
 class GatePolicy:
     mode: Literal["advisory", "enforce"]
     max_retries: int
     allow_unverified_paths: tuple[str, ...]
     checks: tuple[CheckPolicy, ...]
+    session_audit: SessionAuditGatePolicy
     source: Literal["file", "default"]
     path: Path | None
     sha256: str
@@ -84,6 +113,89 @@ def _string_list(value: Any, name: str, *, maximum: int = 128) -> tuple[str, ...
     return tuple(dict.fromkeys(result))
 
 
+def _session_audit_policy(value: Any) -> SessionAuditGatePolicy:
+    if value is None:
+        return SessionAuditGatePolicy(
+            mode="off",
+            max_retries=2,
+            timeout_seconds=300,
+            max_budget_usd=2.0,
+            extractor="auto",
+            reviewer="auto",
+            configured=False,
+        )
+    if not isinstance(value, dict) or set(value) != _SESSION_AUDIT_KEYS:
+        raise PolicyError(
+            "invalid_policy",
+            "session_audit must contain only the complete supported field set",
+        )
+    mode = value.get("mode")
+    max_retries = value.get("max_retries")
+    timeout_seconds = value.get("timeout_seconds")
+    max_budget_usd = value.get("max_budget_usd")
+    extractor = value.get("extractor")
+    reviewer = value.get("reviewer")
+    if mode not in _SESSION_AUDIT_MODES:
+        raise PolicyError(
+            "invalid_policy",
+            "session_audit mode must be off, advisory, or enforce",
+        )
+    if (
+        not isinstance(max_retries, int)
+        or isinstance(max_retries, bool)
+        or not 1 <= max_retries <= 4
+    ):
+        raise PolicyError(
+            "invalid_policy",
+            "session_audit max_retries must be an integer from 1 to 4",
+        )
+    if (
+        not isinstance(timeout_seconds, int)
+        or isinstance(timeout_seconds, bool)
+        or not 30 <= timeout_seconds <= 900
+    ):
+        raise PolicyError(
+            "invalid_policy",
+            "session_audit timeout_seconds must be an integer from 30 to 900",
+        )
+    if (
+        not isinstance(max_budget_usd, int | float)
+        or isinstance(max_budget_usd, bool)
+        or not 0 < float(max_budget_usd) <= 20
+    ):
+        raise PolicyError(
+            "invalid_policy",
+            "session_audit max_budget_usd must be greater than 0 and at most 20",
+        )
+    normalized_extractor = (
+        "claude-code" if extractor == "claude" else extractor
+    )
+    normalized_reviewer = "claude-code" if reviewer == "claude" else reviewer
+    if normalized_extractor not in _SESSION_AUDIT_AGENTS:
+        raise PolicyError(
+            "invalid_policy",
+            "session_audit extractor must be auto, codex, or claude-code",
+        )
+    if normalized_reviewer not in _SESSION_AUDIT_AGENTS:
+        raise PolicyError(
+            "invalid_policy",
+            "session_audit reviewer must be auto, codex, or claude-code",
+        )
+    return SessionAuditGatePolicy(
+        mode=mode,
+        max_retries=max_retries,
+        timeout_seconds=timeout_seconds,
+        max_budget_usd=float(max_budget_usd),
+        extractor=cast(
+            Literal["auto", "codex", "claude-code"], normalized_extractor
+        ),
+        reviewer=cast(
+            Literal["auto", "codex", "claude-code"], normalized_reviewer
+        ),
+        configured=True,
+    )
+
+
 def _validate_policy(value: Any, *, path: Path | None, source: str) -> GatePolicy:
     if not isinstance(value, dict):
         raise PolicyError("invalid_policy", "gate policy must be a JSON object")
@@ -102,6 +214,7 @@ def _validate_policy(value: Any, *, path: Path | None, source: str) -> GatePolic
     if not isinstance(max_retries, int) or isinstance(max_retries, bool) or not 1 <= max_retries <= 8:
         raise PolicyError("invalid_policy", "max_retries must be an integer from 1 to 8")
     allow = _string_list(value.get("allow_unverified_paths"), "allow_unverified_paths")
+    session_audit = _session_audit_policy(value.get("session_audit"))
     raw_checks = value.get("checks")
     if not isinstance(raw_checks, list) or len(raw_checks) > 64:
         raise PolicyError("invalid_policy", "checks must be a bounded JSON array")
@@ -146,11 +259,21 @@ def _validate_policy(value: Any, *, path: Path | None, source: str) -> GatePolic
             for item in checks
         ],
     }
+    if session_audit.configured:
+        normalized["session_audit"] = {
+            "mode": session_audit.mode,
+            "max_retries": session_audit.max_retries,
+            "timeout_seconds": session_audit.timeout_seconds,
+            "max_budget_usd": session_audit.max_budget_usd,
+            "extractor": session_audit.extractor,
+            "reviewer": session_audit.reviewer,
+        }
     return GatePolicy(
         mode=mode,
         max_retries=max_retries,
         allow_unverified_paths=allow,
         checks=tuple(checks),
+        session_audit=session_audit,
         source="file" if source == "file" else "default",
         path=path,
         sha256=_canonical_digest(normalized),
@@ -316,9 +439,41 @@ def _tokens(command: str) -> tuple[str, ...]:
         return ()
     if not values or any(value and set(value) <= set(";&|<>") for value in values):
         return ()
+    values = _strip_nice_wrapper(values)
+    if not values:
+        return ()
     executable = Path(values[0]).name
     values[0] = "python" if re.fullmatch(r"python(?:3(?:\.\d+)*)?", executable) else executable
     return tuple(values)
+
+
+def _strip_nice_wrapper(values: list[str]) -> list[str]:
+    """Ignore a bounded scheduling wrapper without weakening command semantics."""
+
+    if Path(values[0]).name != "nice":
+        return values
+    index = 1
+    while index < len(values):
+        value = values[index]
+        if value == "--":
+            index += 1
+            break
+        if value in {"-n", "--adjustment"}:
+            if index + 1 >= len(values) or not re.fullmatch(
+                r"[+-]?\d+", values[index + 1]
+            ):
+                return values
+            index += 2
+            continue
+        if re.fullmatch(r"--adjustment=[+-]?\d+", value) or re.fullmatch(
+            r"-\d+", value
+        ):
+            index += 1
+            continue
+        if value.startswith("-"):
+            return values
+        break
+    return values[index:]
 
 
 def normalized_command_argv(command: str) -> tuple[str, ...]:
@@ -344,7 +499,7 @@ def matched_checks(policy: GatePolicy, command: str) -> tuple[str, ...]:
 
 
 def policy_document(policy: GatePolicy) -> dict[str, Any]:
-    return {
+    document: dict[str, Any] = {
         "schema": POLICY_SCHEMA,
         "mode": policy.mode,
         "max_retries": policy.max_retries,
@@ -359,9 +514,24 @@ def policy_document(policy: GatePolicy) -> dict[str, Any]:
             for item in policy.checks
         ],
     }
+    if policy.session_audit.configured:
+        document["session_audit"] = {
+            "mode": policy.session_audit.mode,
+            "max_retries": policy.session_audit.max_retries,
+            "timeout_seconds": policy.session_audit.timeout_seconds,
+            "max_budget_usd": policy.session_audit.max_budget_usd,
+            "extractor": policy.session_audit.extractor,
+            "reviewer": policy.session_audit.reviewer,
+        }
+    return document
 
 
-def suggested_policy(workspace: str | Path, *, mode: str) -> GatePolicy:
+def suggested_policy(
+    workspace: str | Path,
+    *,
+    mode: str,
+    session_audit_mode: str = "off",
+) -> GatePolicy:
     root = Path(workspace)
     checks: list[dict[str, Any]] = []
     if (root / "pyproject.toml").is_file() and (root / "tests").is_dir():
@@ -409,6 +579,15 @@ def suggested_policy(workspace: str | Path, *, mode: str) -> GatePolicy:
         )
     value = policy_document(default_policy(mode=mode))
     value["checks"] = checks
+    if session_audit_mode != "off":
+        value["session_audit"] = {
+            "mode": session_audit_mode,
+            "max_retries": 2,
+            "timeout_seconds": 300,
+            "max_budget_usd": 2.0,
+            "extractor": "auto",
+            "reviewer": "auto",
+        }
     return _validate_policy(value, path=root / POLICY_RELATIVE_PATH, source="file")
 
 
@@ -416,10 +595,15 @@ def write_suggested_policy(
     workspace: str | Path,
     *,
     mode: str,
+    session_audit_mode: str = "off",
     dry_run: bool = False,
 ) -> tuple[Path, GatePolicy, bool]:
     root = Path(workspace).resolve(strict=True)
-    policy = suggested_policy(root, mode=mode)
+    policy = suggested_policy(
+        root,
+        mode=mode,
+        session_audit_mode=session_audit_mode,
+    )
     path = root / POLICY_RELATIVE_PATH
     if path.exists() or path.is_symlink():
         return path, load_policy(root), False

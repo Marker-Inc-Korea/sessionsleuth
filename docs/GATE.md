@@ -4,8 +4,11 @@ SessionSleuth Gate connects to Claude Code and Codex lifecycle hooks. It records
 privacy-minimized evidence after relevant tool calls and evaluates that evidence
 when the agent attempts to stop.
 
-The gate is deterministic. It does not call an LLM, execute policy commands, or
-ask the same agent to score its own answer.
+The default gate is deterministic. It does not call an LLM, execute policy
+commands, or ask the same agent to score its own answer. A separate
+`session_audit` policy is available as an opt-in semantic assurance layer. It
+runs only after mechanical evidence is current and uses fresh requirement and
+read-only reviewer contexts rather than the working agent's self-report.
 
 ## Decision Flow
 
@@ -22,6 +25,11 @@ flowchart LR
     H --> I[Agent validates or fixes]
     I --> A
     H -->|retry limit| J[NEEDS_REVIEW receipt]
+    G --> K{Session audit enabled?}
+    K -->|no| L[Allow Stop]
+    K -->|yes| M[Fresh historian and read-only reviewer]
+    M -->|pass| L
+    M -->|fail or indeterminate| H
 ```
 
 ## Setup
@@ -33,6 +41,19 @@ shareable and invokes the `sessionsleuth` executable from `PATH`:
 sessionsleuth setup --agent auto --scope project --mode advisory
 sessionsleuth status
 ```
+
+Enable automatic semantic assurance separately and begin in advisory mode:
+
+```bash
+sessionsleuth setup --agent auto --scope project --mode advisory \
+  --session-audit advisory
+```
+
+`session_audit` is off by default. Enabling it can make two provider-backed
+agent calls when the current requirement or workspace state lacks a fresh pass.
+The Stop hook may therefore take several minutes. A failed or indeterminate
+result is returned as continuation feedback to the working agent. Repeated
+failure is bounded and ends as `NEEDS_REVIEW` rather than looping indefinitely.
 
 Use `--dry-run` to inspect target files without writing. Existing JSON settings
 are parsed strictly, retained, and backed up before modification. Setup is
@@ -74,6 +95,14 @@ of third-party dependencies and allows strict duplicate-key rejection.
     "**/*.md",
     "LICENSE"
   ],
+  "session_audit": {
+    "mode": "advisory",
+    "max_retries": 2,
+    "timeout_seconds": 300,
+    "max_budget_usd": 2.0,
+    "extractor": "auto",
+    "reviewer": "auto"
+  },
   "checks": [
     {
       "id": "python-tests",
@@ -89,6 +118,12 @@ of third-party dependencies and allows strict duplicate-key rejection.
 }
 ```
 
+The entire `session_audit` object is optional. When present, all fields are
+required so cost, timeout, reviewer selection, and retry behavior cannot fall
+back silently. `auto` prefers a fresh context and cross-vendor reviewer when
+available. Provider authentication and data handling remain those of the
+installed Codex or Claude Code CLI.
+
 `sessionsleuth policy init` suggests checks from bounded project markers. It
 never overwrites an existing policy. `policy validate` rejects unknown fields,
 duplicate IDs, unsupported schemas, unsafe files, shell control operators in
@@ -97,10 +132,13 @@ configured commands, and out-of-range retry limits.
 Commands are compared as shell-parsed argv prefixes. Commands containing shell
 control, pipeline, or redirection operators are not accepted as check evidence,
 which prevents constructs such as `pytest || true` from masking a failed exit.
-Project-controlled regular expressions are not evaluated. The gate never runs a
-configured command itself; it tells the agent which explicit command must
-produce a successful native tool result. This prevents a repository from
-turning hook installation into implicit code execution.
+Project-controlled regular expressions are not evaluated. A well-formed `nice`
+wrapper with a numeric adjustment is removed before comparison, allowing the
+same configured check to run at low priority on a shared server; unknown wrapper
+options are not normalized. The gate never runs a configured command itself; it
+tells the agent which explicit command must produce a successful native tool
+result. This prevents a repository from turning hook installation into implicit
+code execution.
 
 When a mutation path is unknown, every required check is conservatively pending.
 When no checks are configured, a non-exempt mutation requires a recognized
@@ -169,6 +207,12 @@ fabricated candidate verdict. See [Gate Policy Replay](POLICY_REPLAY.md).
 | `needs_review` | The same unresolved evidence cycle exceeded `max_retries` | Stop automatic continuation and request manual review |
 
 Changing files after a passing check makes the relevant check pending again.
+A new non-control user prompt, a completed subagent, or a workspace mutation
+makes an enabled session audit stale. SessionSleuth records only prompt hashes
+and subagent locator hashes in the gate ledger; requirement text is recovered
+from the bounded native transcript during the independent audit. Tool-generated
+continuation feedback is hash-matched and excluded from the next requirement
+ledger so it is not mistaken for a new user request.
 A document-only change can remain exempt if every observed path matches
 `allow_unverified_paths`. A Git state change without a corresponding observed
 mutation is not silently accepted.
@@ -225,8 +269,8 @@ structural counts, and coarse security observation codes.
 
 | Agent | Events | Adapter behavior |
 |---|---|---|
-| Claude Code | `SessionStart`, `PostToolUse`, `PostToolUseFailure`, `Stop` | Successful and failed tools arrive as separate events |
-| Codex | `SessionStart`, `PostToolUse`, `Stop` | Shell success is accepted only when structured result status supports it |
+| Claude Code | `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `PostToolUse`, `PostToolUseFailure`, `Stop` | Successful and failed tools arrive as separate events |
+| Codex | `SessionStart`, `UserPromptSubmit`, `SubagentStart`, `SubagentStop`, `PostToolUse`, `Stop` | Shell success is accepted only when structured result status supports it |
 
 The `Stop` contract is shared: `decision: "block"` and `reason` ask the agent
 to continue. Transcript files are not the gate's primary contract because their
@@ -249,6 +293,12 @@ adapters.
   than creating an unbounded fail-closed loop.
 - Heavy validation remains subject to the repository's execution policy. The
   hook does not bypass Slurm, CI, sandbox, or shared-server constraints.
+- Automatic session audit sends redacted transcript messages and bounded review
+  evidence to configured agent providers. It is not suitable for a repository
+  until that data flow, latency, and cost have been reviewed.
+- Provider-backed semantic review is not reproduced by deterministic policy
+  replay. A policy cohort with `session_audit` enabled is reported as
+  `indeterminate` rather than fabricating a counterfactual LLM verdict.
 
 Use `sessionsleuth schema gate-policy`, `sessionsleuth schema
 gate-policy-audit`, `sessionsleuth schema gate-policy-replay`, and

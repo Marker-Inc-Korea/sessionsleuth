@@ -1,11 +1,13 @@
 # Architecture
 
-SessionSleuth has two local deterministic paths and one explicit semantic review
-path. Forensic mode consumes an existing agent artifact after or during a
-session. Session audit can also recover the effective goal history from those
-artifacts and hand active requirements to independent review. Optional gate mode uses native lifecycle hooks to decide whether
-recorded completion evidence is fresh enough to let the agent stop. Delegation
-review launches a fresh read-only agent context to assess explicit goal criteria.
+SessionSleuth has two local deterministic paths and one semantic review path.
+Forensic mode consumes an existing agent artifact after or during a session.
+Session audit can recover the effective goal history from those artifacts and
+hand active requirements to independent review. Optional gate mode uses native
+lifecycle hooks to decide whether recorded completion evidence is fresh enough
+to let the agent stop. The semantic path can be invoked explicitly or, after
+opt-in policy configuration, automatically at Stop. Delegation review launches
+a fresh read-only agent context to assess explicit goal criteria.
 
 ```mermaid
 flowchart TB
@@ -36,6 +38,10 @@ flowchart TB
     Y --> Z[Validated active / superseded / cancelled ledger]
     Z --> Q
     V --> AA[Private session-audit receipt]
+    AA --> AB{Automatic assurance policy}
+    AB -->|pass| M
+    AB -->|fail or indeterminate| N
+    N -->|bounded retry exhausted| AC[Human exception review]
 ```
 
 ## Design Constraints
@@ -43,10 +49,11 @@ flowchart TB
 1. **Post-session mode stays zero-instrumentation.** Collection starts from logs
    already written by Claude Code or Codex CLI. Gate instrumentation is optional
    and installed explicitly through native hook configuration.
-2. **No implicit model dependency.** Parsing, analysis, gate, policy, and inbox
-   reads are deterministic and local. Only explicit `review` and `audit-session`
-   commands invoke installed agent CLIs. Session audit may send redacted messages,
-   goal text, and workspace evidence to their configured providers.
+2. **No default model dependency.** Parsing, analysis, the deterministic gate,
+   policy, and inbox reads are local. Explicit `review` and `audit-session`
+   commands invoke installed agent CLIs. An automatic session audit does so only
+   when the project policy explicitly enables it. Session audit may send redacted
+   messages, goal text, and workspace evidence to configured providers.
 3. **Raw-free public contract.** Parsers may hold source values transiently for
    rules, but normalized public events retain hashes, byte counts, status,
    redacted summaries, and structured metadata only.
@@ -58,8 +65,9 @@ flowchart TB
 7. **No implicit project execution.** Policies identify expected commands, but
    the hook never executes them. Successful evidence must arrive through a native
    tool-result event.
-8. **No infinite correction loop.** Repeated blocks are keyed to one unresolved
-   evidence cycle and end in an explicit manual-review receipt.
+8. **No infinite correction loop.** Repeated mechanical or semantic blocks are
+   keyed to one unresolved evidence cycle and end in an explicit manual-review
+   receipt.
 9. **Semantic uncertainty stays visible.** A reviewer returns criterion-level
    pass, fail, or indeterminate. Its verdict cannot replace mechanical evidence
    and is never labeled ground truth.
@@ -90,7 +98,7 @@ flowchart TB
 | `ci_trust.py` | Strict repository-owned allowlist for external CI issuers |
 | `ci_evidence.py` | Raw-free CI artifact creation, bounded verification, and private receipts |
 | `gate_state.py` | Content-bound Git and opt-in filesystem snapshots, private hash-chained ledger, bounded retries, and receipts |
-| `hooks.py` | Claude Code and Codex lifecycle normalization and gate evaluation |
+| `hooks.py` | Claude Code and Codex lifecycle normalization, subagent evidence, deterministic gate evaluation, and optional Stop-time session assurance |
 | `installer.py` | Idempotent settings merge, backup, status, and handler-only removal |
 | `process.py` | Shell-free subprocess execution with hard output and time bounds |
 | `mutation_monitor.py` | Linux sticky review-time mutation observation without retaining event paths |

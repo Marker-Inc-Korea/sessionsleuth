@@ -42,13 +42,45 @@ def test_suggested_python_policy_and_path_requirements(tmp_path: Path) -> None:
     )
 
 
+def test_session_audit_policy_is_opt_in_and_strict(tmp_path: Path) -> None:
+    path, policy, changed = write_suggested_policy(
+        tmp_path,
+        mode="enforce",
+        session_audit_mode="enforce",
+    )
+
+    assert changed is True
+    assert policy.session_audit.enabled is True
+    assert policy.session_audit.mode == "enforce"
+    value = json.loads(path.read_text(encoding="utf-8"))
+    assert value["session_audit"]["max_retries"] == 2
+    assert value["session_audit"]["timeout_seconds"] == 300
+
+    value["session_audit"]["surprise"] = True
+    path.write_text(json.dumps(value), encoding="utf-8")
+    with pytest.raises(PolicyError, match="complete supported field set"):
+        load_policy(tmp_path)
+
+
 def test_policy_command_matching_uses_argv_prefix_not_regex(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
     (tmp_path / "tests").mkdir()
     _path, policy, _changed = write_suggested_policy(tmp_path, mode="enforce")
 
     assert command_matches("/usr/bin/python -m pytest -q", "python3 -m pytest")
+    assert command_matches(
+        "nice -n 19 /tmp/project-venv/bin/python -m pytest -q",
+        "python3 -m pytest",
+    )
+    assert command_matches(
+        "nice --adjustment=19 python3 -m pytest -q",
+        "python3 -m pytest",
+    )
     assert not command_matches("echo python -m pytest", "python3 -m pytest")
+    assert not command_matches(
+        "nice --unknown python3 -m pytest",
+        "python3 -m pytest",
+    )
     assert not command_matches("python3 -m pytest || true", "python3 -m pytest")
     assert not command_matches("python3 -m pytest; exit 0", "python3 -m pytest")
     assert not command_matches("python3 -m pytest\nexit 0", "python3 -m pytest")

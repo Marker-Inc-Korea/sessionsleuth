@@ -16,7 +16,7 @@ contract, but the resulting report is still potentially confidential.
 | Home/workspace path | Transient | `$HOME`, `$WORKSPACE`, redacted path, name, or locator hash depending on field |
 | Source file | Read only | Base name, size, times, and SHA-256 |
 | Session ID/model/version | Transient | Retained for case correlation and compatibility review |
-| Native hook prompt/final message | Not analyzed by the gate | Omitted; not hashed into gate state |
+| Native hook user prompt/final message | Prompt is hashed only when automatic session assurance is enabled; final message is not analyzed | Raw text omitted; prompt byte count and domain-separated hash retained |
 | Native hook command | Transient for argv matching | Domain-separated SHA-256 only; command text omitted |
 | Native hook file path | Transient for policy matching | Count and path-set SHA-256 only; path text omitted |
 | Policy-audit tracked path | Transient for mapping | Workspace-bound, domain-separated SHA-256 sample by default; bounded relative path only with explicit `--show-paths` |
@@ -30,6 +30,7 @@ contract, but the resulting report is still potentially confidential.
 | Delegation workspace evidence | Bounded Git diff or non-Git path inventory included in the reviewer prompt; read-only tools can inspect files | Evidence body omitted; before/after content digests retained |
 | Semantic reviewer output | Strict bounded JSON | Private summary, criterion reasons, evidence references, risks, and actions retained |
 | Session-audit message text | Redacted transient input to the selected requirement extractor | Omitted; source/message IDs, line numbers, actor, timestamp, and source hashes retained as provenance |
+| SessionSleuth continuation feedback | Hash-matched transient control input | Raw text omitted; digest retained so generated feedback is not restored as a user requirement |
 | Extracted requirement ledger | Strict bounded model output | Private title, objective, requirement text/status/confidence, acceptance criteria, uncertainty, and source-record references retained |
 
 ## Redaction Classes
@@ -117,10 +118,10 @@ external trust material and are never copied into a receipt.
 4. Share only the minimum derivative needed by the recipient.
 5. Store HMAC keys separately from sealed report bundles.
 
-## Local-Only Guarantee
+## Local And Provider-Backed Paths
 
-The core forensic, hook-gate, policy-audit, and inbox-read paths have no
-third-party runtime dependencies and make no network calls. Gate and delegation
+The core forensic, deterministic hook-gate, policy-audit, and inbox-read paths
+have no third-party runtime dependencies and make no network calls. Gate and delegation
 snapshot modes use either the local `git` executable with fixed, shell-free argv
 or a bounded local filesystem walk to compute a content digest. Policy audit also
 uses fixed argv to enumerate bounded tracked path names without reading file
@@ -132,7 +133,9 @@ Claude Code CLI and normally contacts its configured provider. That provider
 may receive the objective, criteria, bounded Git or filesystem evidence, and any
 workspace content inspected by read-only tools. `audit-session` additionally
 sends redacted session messages to a requirement-extractor invocation before a
-separate review invocation. Their account, retention, and regional data policy
-remain external to SessionSleuth.
+separate review invocation. An explicitly enabled automatic `session_audit`
+gate invokes the same provider-backed path from the Stop hook; it is not a
+local-only operation. Their account, retention, and regional data policy remain
+external to SessionSleuth.
 Build tools, package installers, agent-executed checks, and CI workflows are
 outside runtime analysis and may use their normal network behavior.

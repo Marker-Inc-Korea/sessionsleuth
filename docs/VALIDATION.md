@@ -164,6 +164,19 @@ visible, so the trace correctly stayed partial despite 100% coverage of valid
 records. The bounded message selector retained 164 user messages and 311 nearby
 assistant-context messages in a 627,099-byte extraction prompt.
 
+The 0.8.0 local qualification passed 153 tests together with Ruff, mypy,
+public-hygiene scanning, sdist and wheel builds, an installed-wheel CLI smoke
+test, and the wheel-content check. A fresh Codex dogfood review first returned
+`fail` because the supplied completion criteria incorrectly required a private
+weekly report inside the public repository. After correcting that scope, a
+second review passed five implementation criteria and left executable test
+coverage `indeterminate` because its read-only sandbox had no usable temporary
+directory and the workspace had no gate receipt. Connecting the repository's
+own advisory gate then exposed that a low-priority `nice` wrapper was not
+recognized as the configured pytest command; bounded wrapper normalization and
+a regression test were added. These runs show useful fail-closed behavior and
+defect discovery, not representative semantic accuracy.
+
 A separate real authenticated Codex-to-Codex non-Git audit exercised both fresh
 processes. The first run passed two final-state criteria and returned
 `indeterminate` only for an out-of-workspace provenance constraint that a

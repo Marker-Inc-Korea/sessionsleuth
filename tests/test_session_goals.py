@@ -8,7 +8,13 @@ from jsonschema import Draft202012Validator
 from sessionsleuth.cli import EXIT_OK, main
 from sessionsleuth.contracts import load_schema
 from sessionsleuth.delegation import delegation_inbox
-from sessionsleuth.session_goals import SessionAuditError, audit_sessions
+from sessionsleuth.parsers import parse_session
+from sessionsleuth.session_goals import (
+    SessionAuditError,
+    _collect_messages,
+    audit_sessions,
+    session_message_sha256,
+)
 
 _SYNTHETIC_TOKEN = "sk-" + "ABCDEFGHIJKLMNOPQRST"
 
@@ -208,6 +214,25 @@ def _configure_fake_codex(
     monkeypatch.setenv("FAKE_SECRET", _SYNTHETIC_TOKEN)
     monkeypatch.setenv("PATH", f"{binaries}{os.pathsep}{os.environ['PATH']}")
     return binaries, counter
+
+
+def test_control_feedback_can_be_excluded_without_storing_raw_text(
+    tmp_path: Path,
+) -> None:
+    source = _session(tmp_path / "session.jsonl")
+    trace = parse_session(source, agent="codex", purpose="requirements")
+    control = "Replace the CSV requirement with a JSON result."
+
+    messages, _redacted, excluded = _collect_messages(
+        (trace,),
+        excluded_user_message_sha256=frozenset(
+            {session_message_sha256(control)}
+        ),
+    )
+
+    assert excluded == 1
+    assert all(control not in message.text for message in messages)
+    assert any("regression test" in message.text for message in messages)
 
 
 def test_audit_session_recovers_requirements_and_reviews_non_git_workspace(

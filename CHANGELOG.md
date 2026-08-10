@@ -5,6 +5,53 @@ versioning and the structure of Keep a Changelog.
 
 ## Unreleased
 
+## 0.8.0 - 2026-08-10
+
+### Added
+
+- Opt-in Stop-time semantic completion assurance for Codex and Claude Code. A
+  fresh requirement extractor and a separate read-only reviewer run only after
+  deterministic project evidence is current.
+- Bounded continuation feedback: failed criteria return to the working agent,
+  while repeated, indeterminate, or unavailable reviews end in `NEEDS_REVIEW`
+  instead of an unbounded repair loop.
+- Digest-only user-prompt and subagent lifecycle evidence for invalidating stale
+  semantic passes without persisting raw hook text in the completion ledger.
+- The `assure-agent-completion` Skill for choosing between one-off audits and a
+  persistent automatic completion gate.
+
+### Changed
+
+- Gate policy can configure semantic assurance independently as `off`,
+  `advisory`, or `enforce`, with explicit reviewer, timeout, budget, and retry
+  bounds. Existing policies retain the model-free `off` behavior.
+- Session audits can exclude exact SessionSleuth continuation messages so
+  tool-generated repair feedback is not recovered as a new user requirement.
+- Reviewer child processes identify themselves to native hooks, preventing
+  recursive completion audits.
+- Deterministic policy replay reports semantic configurations as non-replayable
+  rather than fabricating an LLM verdict.
+- A well-formed `nice` scheduling wrapper is normalized when matching configured
+  validation commands, so low-priority shared-server checks retain their policy
+  identity without accepting shell-control bypasses.
+
+### Security
+
+- Mechanical checks always run before provider-backed semantic review, and a
+  reviewer runtime failure becomes bounded gate evidence instead of silently
+  allowing completion in enforce mode.
+- Automatic semantic assurance remains disabled by default because it can send
+  redacted task context to the user's configured Codex or Claude Code provider.
+
+### Validation
+
+- The local suite passed 153 tests; Ruff, mypy, public-hygiene scanning, sdist
+  and wheel builds, installed-wheel CLI smoke tests, and wheel-content checks
+  also passed.
+- Two fresh Codex dogfood reviews correctly refused a clean pass when the first
+  goal included an out-of-workspace report and the second lacked state-bound
+  mechanical evidence. These are defect-discovery cases, not accuracy metrics.
+
 ## 0.7.0 - 2026-08-10
 
 ### Added

@@ -92,6 +92,8 @@ def test_setup_dry_run_and_policy_init_cli(
                 "codex",
                 "--mode",
                 "enforce",
+                "--session-audit",
+                "advisory",
                 "--dry-run",
                 "--format",
                 "json",
@@ -102,14 +104,29 @@ def test_setup_dry_run_and_policy_init_cli(
     result = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
     assert result["integrations"][0]["changed"] is True
     assert result["policy"]["mode"] == "enforce"
+    assert result["policy"]["session_audit_mode"] == "advisory"
     assert not (tmp_path / ".codex" / "hooks.json").exists()
     assert not (tmp_path / ".sessionsleuth" / "policy.json").exists()
 
-    assert main(["policy", "init", "--mode", "enforce"]) == EXIT_OK
+    assert (
+        main(
+            [
+                "policy",
+                "init",
+                "--mode",
+                "enforce",
+                "--session-audit",
+                "advisory",
+            ]
+        )
+        == EXIT_OK
+    )
     capsys.readouterr()  # type: ignore[attr-defined]
-    assert json.loads(
+    policy = json.loads(
         (tmp_path / ".sessionsleuth" / "policy.json").read_text(encoding="utf-8")
-    )["mode"] == "enforce"
+    )
+    assert policy["mode"] == "enforce"
+    assert policy["session_audit"]["mode"] == "advisory"
 
 
 def test_internal_hook_cli_accepts_strict_payload(

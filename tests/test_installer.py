@@ -39,15 +39,23 @@ def test_claude_install_is_idempotent_and_preserves_existing_hooks(tmp_path: Pat
     assert restored == existing
 
 
-def test_codex_install_adds_only_supported_events(tmp_path: Path) -> None:
+def test_codex_install_adds_completion_and_agent_team_events(tmp_path: Path) -> None:
     workspace = tmp_path / "repo"
     workspace.mkdir()
 
     result = install_hooks("codex", scope="project", workspace=workspace)
     config = json.loads(result.config_path.read_text(encoding="utf-8"))
 
-    assert set(config["hooks"]) == {"SessionStart", "PostToolUse", "Stop"}
+    assert set(config["hooks"]) == {
+        "SessionStart",
+        "UserPromptSubmit",
+        "SubagentStart",
+        "SubagentStop",
+        "PostToolUse",
+        "Stop",
+    }
     assert "PostToolUseFailure" not in config["hooks"]
+    assert config["hooks"]["Stop"][0]["hooks"][0]["timeout"] == 1900
     assert hook_status("codex", scope="project", workspace=workspace)["installed"] is True
 
 

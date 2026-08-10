@@ -15,6 +15,30 @@
       "uniqueItems": true,
       "items": {"type": "string", "minLength": 1, "maxLength": 512}
     },
+    "session_audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "max_retries",
+        "timeout_seconds",
+        "max_budget_usd",
+        "extractor",
+        "reviewer"
+      ],
+      "properties": {
+        "mode": {"enum": ["off", "advisory", "enforce"]},
+        "max_retries": {"type": "integer", "minimum": 1, "maximum": 4},
+        "timeout_seconds": {"type": "integer", "minimum": 30, "maximum": 900},
+        "max_budget_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 20
+        },
+        "extractor": {"enum": ["auto", "codex", "claude-code"]},
+        "reviewer": {"enum": ["auto", "codex", "claude-code"]}
+      }
+    },
     "checks": {
       "type": "array",
       "maxItems": 64,

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Assure Agent Completion"
+  short_description: "Verify agent work and bound automatic retries"
+  default_prompt: "Use $assure-agent-completion to independently verify this task and return failed criteria for bounded repair."

@@ -17,6 +17,7 @@ from .process import BoundedProcessError, run_bounded
 MAX_PROMPT_BYTES = 2 * 1024 * 1024
 MAX_REVIEW_OUTPUT_BYTES = 4 * 1024 * 1024
 MAX_OUTPUT_SCHEMA_BYTES = 256 * 1024
+REVIEWER_CHILD_ENV = "SESSIONSLEUTH_REVIEWER_CHILD"
 _VERDICTS = {"pass", "fail", "indeterminate"}
 
 
@@ -322,6 +323,7 @@ def run_structured_agent(
         raise ReviewerError("review_schema_too_large", "agent output schema exceeds its bound")
     environment = dict(os.environ)
     environment["NO_COLOR"] = "1"
+    environment[REVIEWER_CHILD_ENV] = "1"
     try:
         with tempfile.TemporaryDirectory(prefix="sessionsleuth-agent-") as temporary:
             temporary_path = Path(temporary)

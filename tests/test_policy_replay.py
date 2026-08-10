@@ -212,6 +212,35 @@ def test_policy_replay_marks_raw_dependent_changes_indeterminate(
     assert expected in decision["reason_codes"]
 
 
+def test_policy_replay_does_not_invent_semantic_audit_outcomes(
+    tmp_path: Path,
+) -> None:
+    workspace, baseline_path, state = _workspace(tmp_path)
+    ledger = _blocked_ledger(workspace, state)
+    candidate_path = _candidate(
+        baseline_path,
+        tmp_path / "semantic.json",
+        session_audit={
+            "mode": "enforce",
+            "max_retries": 2,
+            "timeout_seconds": 300,
+            "max_budget_usd": 2.0,
+            "extractor": "auto",
+            "reviewer": "auto",
+        },
+    )
+
+    report = replay_gate_policy(
+        load_policy_file(baseline_path),
+        load_policy_file(candidate_path),
+        (ledger,),
+    )
+
+    assert report["status"] == "indeterminate"
+    assert report["policy_delta"]["session_audit_changed"] is True
+    assert "session_audit_not_replayable" in report["policy_delta"]["reason_codes"]
+
+
 def test_policy_replay_cli_exit_and_unsafe_ledger_handling(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

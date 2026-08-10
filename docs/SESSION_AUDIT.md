@@ -10,8 +10,9 @@ not have to rewrite the goal before verification.
 
 ## Execution Model
 
-One audit uses two explicit semantic agent invocations plus deterministic
-evidence controls:
+One audit uses two semantic agent invocations plus deterministic evidence
+controls. The audit can be started by an explicit command or by an explicitly
+enabled Stop assurance policy:
 
 1. SessionSleuth acquires one or more JSONL artifacts with file, record, line,
    and message bounds and computes each source SHA-256. Audit acquisition hashes
@@ -90,6 +91,37 @@ request history and can make unrelated requirements fail against one workspace.
 Use task-specific artifacts, or use `review` with an explicit goal when the
 selected conversation is not scoped to the target work.
 
+## Automatic Completion Assurance
+
+For repeated use in one repository, connect the same audit to native Codex and
+Claude Code lifecycle hooks:
+
+```bash
+sessionsleuth setup --agent auto --scope project --mode advisory \
+  --session-audit advisory
+```
+
+`UserPromptSubmit`, `SubagentStart`, `SubagentStop`, mutation, validation, and
+`Stop` events are recorded as privacy-minimized structural evidence. Raw prompt
+text and subagent IDs are not stored in the gate ledger. When the working agent
+attempts to stop, SessionSleuth resolves missing mechanical evidence first. It
+then reuses a fresh semantic pass if no relevant trigger occurred, or runs a new
+two-agent audit when the pass is stale.
+
+A semantic `fail` or `indeterminate` is returned to the working agent as
+continuation feedback. SessionSleuth hashes that generated feedback and excludes
+the matching transcript message from the next requirement recovery pass so the
+control instruction is not mistaken for a user requirement. The agent can fix
+the workspace and try again. Repeated failure for the same requirement and
+workspace cycle stops at the configured retry bound and produces
+`NEEDS_REVIEW`; only that exception requires human follow-up.
+
+The automatic mode is off by default. Begin with `advisory`, measure latency,
+cost, false passes, and unnecessary retries, then choose whether enforcement is
+appropriate. The deterministic gate never silently treats a semantic verdict as
+test evidence, and policy replay reports provider-backed audit cohorts as
+`indeterminate` rather than inventing an LLM counterfactual.
+
 ## Verdict Policy
 
 The model can return `pass`, `fail`, or `indeterminate` for each active
@@ -128,15 +160,21 @@ reading unrelated transcripts.
 Session timestamps in directory names and filenames are source organization,
 not proof of ownership. The audit binds source contents by SHA-256.
 
-## Codex Skill
+## Codex Skills
 
-The repository includes `skills/audit-agent-session`. For a project-scoped
-installation, copy it to the target workspace's `.agents/skills` directory and
-launch Codex from that workspace:
+The repository includes two complementary Skills:
+
+- `audit-agent-session` runs a one-off recovery and independent audit.
+- `assure-agent-completion` chooses between a one-off audit and a persistent
+  completion gate, then applies the bounded repair and escalation rules.
+
+For a project-scoped installation, copy them to the target workspace's
+`.agents/skills` directory and launch Codex from that workspace:
 
 ```bash
 mkdir -p /path/to/project/.agents/skills
 cp -R skills/audit-agent-session /path/to/project/.agents/skills/
+cp -R skills/assure-agent-completion /path/to/project/.agents/skills/
 cd /path/to/project
 PATH="/path/to/sessionsleuth-venv/bin:$PATH" codex
 ```
@@ -150,6 +188,7 @@ Then invoke it explicitly:
 
 ```text
 $audit-agent-session 이 작업 세션의 이전 요청까지 복원해서 현재 폴더를 검증해줘.
+$assure-agent-completion 이 작업을 완료로 보고하기 전에 독립 검증해줘.
 ```
 
 The Skill is a low-friction orchestrator, not the assurance boundary. The core

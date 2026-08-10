@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal, cast
 
 from .ci_evidence import (
     CIEvidenceError,
@@ -15,11 +17,13 @@ from .ci_evidence import (
     load_trusted_ci_validations,
 )
 from .ci_trust import CITrustError, load_ci_trust
+from .discovery import DiscoveryError, current_codex_session
 from .gate_policy import (
     GatePolicy,
     PolicyError,
     load_policy,
     matched_checks,
+    normalized_command_argv,
     requirements_for_paths,
 )
 from .gate_state import (
@@ -29,6 +33,13 @@ from .gate_state import (
     git_head,
     resolve_workspace,
     workspace_snapshot,
+)
+from .privacy import redact_text
+from .reviewers import REVIEWER_CHILD_ENV
+from .session_goals import (
+    SessionAuditError,
+    audit_sessions,
+    session_message_sha256,
 )
 
 MAX_HOOK_INPUT_BYTES = 2 * 1024 * 1024
@@ -233,7 +244,12 @@ def _is_mutation(tool_name: str, command: str) -> bool:
 
 
 def _is_validation(command: str) -> bool:
-    return bool(command and _VALIDATION_RE.search(command))
+    if not command:
+        return False
+    if _VALIDATION_RE.search(command):
+        return True
+    normalized = normalized_command_argv(command)
+    return bool(normalized and _VALIDATION_RE.search(shlex.join(normalized)))
 
 
 def _snapshot_from_data(data: Mapping[str, Any]) -> WorkspaceSnapshot | None:
@@ -266,7 +282,81 @@ def _record_session_start(
         {
             "source": source if isinstance(source, str) and len(source) <= 64 else "unknown",
             "policy_sha256": policy.sha256,
+            "session_audit_mode": policy.session_audit.mode,
             "workspace_state": snapshot.to_dict(),
+        },
+    )
+
+
+def _control_prompt_hashes(
+    events: Sequence[Mapping[str, Any]],
+) -> frozenset[str]:
+    values: list[str] = []
+    for event in reversed(events):
+        if event.get("event_type") != "continuation_feedback":
+            continue
+        data = event.get("data")
+        digest = data.get("prompt_sha256") if isinstance(data, Mapping) else None
+        if isinstance(digest, str) and len(digest) == 64:
+            values.append(digest)
+        if len(values) >= 128:
+            break
+    return frozenset(values)
+
+
+def _record_user_prompt(
+    payload: Mapping[str, Any],
+    *,
+    ledger: EvidenceLedger,
+    policy: GatePolicy,
+) -> None:
+    if not policy.session_audit.enabled:
+        return
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise HookError("invalid_hook_input", "UserPromptSubmit prompt is missing or invalid")
+    digest = session_message_sha256(prompt)
+    internal = digest in _control_prompt_hashes(ledger.read_events())
+    ledger.append(
+        "user_prompt_evidence",
+        {
+            "prompt_sha256": digest,
+            "content_bytes": len(prompt.encode("utf-8", errors="replace")),
+            "internal_control": internal,
+            "policy_sha256": policy.sha256,
+        },
+    )
+
+
+def _record_subagent_event(
+    payload: Mapping[str, Any],
+    *,
+    ledger: EvidenceLedger,
+    policy: GatePolicy,
+) -> None:
+    if not policy.session_audit.enabled:
+        return
+    agent_id = payload.get("agent_id")
+    agent_type = payload.get("agent_type")
+    if not isinstance(agent_id, str) or not agent_id or len(agent_id) > 512:
+        raise HookError("invalid_hook_input", "subagent agent_id is missing or invalid")
+    if not isinstance(agent_type, str) or not agent_type or len(agent_type) > 128:
+        raise HookError("invalid_hook_input", "subagent agent_type is missing or invalid")
+    event_name = str(payload.get("hook_event_name"))
+    ledger.append(
+        "subagent_evidence",
+        {
+            "action": "start" if event_name == "SubagentStart" else "stop",
+            "agent_id_sha256": _sha256(
+                agent_id,
+                b"sessionsleuth-subagent-id-v1\0",
+            ),
+            "agent_type_sha256": _sha256(
+                agent_type,
+                b"sessionsleuth-subagent-type-v1\0",
+            ),
+            "policy_sha256": policy.sha256,
+            "workspace_state": workspace_snapshot(ledger.workspace).to_dict(),
         },
     )
 
@@ -455,6 +545,172 @@ def evaluate_gate_events(
     return tuple(dict.fromkeys(reasons)), tuple(sorted(pending)), evidence, head
 
 
+def evaluate_session_audit_events(
+    events: Sequence[Mapping[str, Any]],
+    *,
+    policy: GatePolicy,
+) -> dict[str, Any]:
+    """Return whether an enabled semantic audit is fresh for this session."""
+
+    if not policy.session_audit.enabled:
+        return {
+            "mode": "off",
+            "pending": False,
+            "last_trigger_sequence": None,
+            "latest_verdict": None,
+            "audit_sha256": None,
+            "review_receipt_sha256": None,
+        }
+    last_trigger: int | None = None
+    latest_audit_sequence: int | None = None
+    latest_verdict: str | None = None
+    audit_sha256: str | None = None
+    review_receipt_sha256: str | None = None
+    for event in events:
+        sequence = event.get("sequence")
+        if not isinstance(sequence, int):
+            continue
+        event_type = event.get("event_type")
+        data = event.get("data")
+        if not isinstance(data, Mapping):
+            continue
+        if event_type == "session_start":
+            last_trigger = sequence
+        elif event_type == "user_prompt_evidence":
+            if data.get("internal_control") is not True:
+                last_trigger = sequence
+        elif event_type == "subagent_evidence":
+            if data.get("action") == "stop":
+                last_trigger = sequence
+        elif event_type == "tool_evidence" and data.get("mutation") is True:
+            last_trigger = sequence
+        elif event_type == "session_audit_evidence":
+            if data.get("policy_sha256") != policy.sha256:
+                continue
+            verdict = data.get("verdict")
+            if verdict not in {"pass", "fail", "indeterminate"}:
+                continue
+            latest_audit_sequence = sequence
+            latest_verdict = str(verdict)
+            supplied_audit = data.get("audit_sha256")
+            supplied_review = data.get("review_receipt_sha256")
+            audit_sha256 = supplied_audit if isinstance(supplied_audit, str) else None
+            review_receipt_sha256 = (
+                supplied_review if isinstance(supplied_review, str) else None
+            )
+    pending = (
+        latest_audit_sequence is None
+        or latest_verdict != "pass"
+        or (last_trigger is not None and latest_audit_sequence <= last_trigger)
+    )
+    return {
+        "mode": policy.session_audit.mode,
+        "pending": pending,
+        "last_trigger_sequence": last_trigger,
+        "latest_verdict": latest_verdict,
+        "audit_sha256": audit_sha256,
+        "review_receipt_sha256": review_receipt_sha256,
+    }
+
+
+def session_audit_evidence_fields(
+    state: Mapping[str, Any],
+) -> dict[str, Any]:
+    return {
+        "session_audit_mode": state["mode"],
+        "session_audit_pending": state["pending"],
+        "session_audit_last_trigger_sequence": state["last_trigger_sequence"],
+        "session_audit_verdict": state["latest_verdict"],
+        "session_audit_sha256": state["audit_sha256"],
+        "session_audit_review_receipt_sha256": state[
+            "review_receipt_sha256"
+        ],
+    }
+
+
+def _session_source(payload: Mapping[str, Any], *, agent: str) -> Path:
+    transcript_path = payload.get("transcript_path")
+    if isinstance(transcript_path, str) and transcript_path:
+        return Path(transcript_path).expanduser()
+    if agent == "codex":
+        try:
+            return current_codex_session().path
+        except DiscoveryError as exc:
+            raise SessionAuditError(exc.code, str(exc)) from exc
+    raise SessionAuditError(
+        "current_session_unavailable",
+        "the hook payload did not provide an exact session transcript path",
+    )
+
+
+def _run_gate_session_audit(
+    payload: Mapping[str, Any],
+    *,
+    ledger: EvidenceLedger,
+    policy: GatePolicy,
+    agent: str,
+    events: Sequence[Mapping[str, Any]],
+    state_root: str | Path | None,
+) -> dict[str, Any]:
+    source = _session_source(payload, agent=agent)
+    return audit_sessions(
+        ledger.workspace,
+        (source,),
+        agent=cast(Literal["claude-code", "codex"], agent),
+        extractor=policy.session_audit.extractor,
+        reviewer=policy.session_audit.reviewer,
+        timeout_seconds=policy.session_audit.timeout_seconds,
+        max_budget_usd=policy.session_audit.max_budget_usd,
+        state_root=state_root,
+        excluded_user_message_sha256=tuple(_control_prompt_hashes(events)),
+    )
+
+
+def _session_audit_event_data(
+    audit: Mapping[str, Any],
+    *,
+    policy: GatePolicy,
+    snapshot: WorkspaceSnapshot,
+) -> dict[str, Any]:
+    review = audit.get("review")
+    reason_codes = audit.get("reason_codes")
+    return {
+        "verdict": audit.get("verdict"),
+        "audit_sha256": audit.get("audit_sha256"),
+        "audit_id_sha256": _sha256(
+            str(audit.get("audit_id")),
+            b"sessionsleuth-session-audit-id-v1\0",
+        ),
+        "review_receipt_sha256": (
+            review.get("receipt_sha256") if isinstance(review, Mapping) else None
+        ),
+        "reason_codes": (
+            [item for item in reason_codes if isinstance(item, str)][:32]
+            if isinstance(reason_codes, list)
+            else []
+        ),
+        "policy_sha256": policy.sha256,
+        "workspace_state": snapshot.to_dict(),
+    }
+
+
+def _failed_session_audit_event_data(
+    code: str,
+    *,
+    policy: GatePolicy,
+    snapshot: WorkspaceSnapshot,
+) -> dict[str, Any]:
+    return {
+        "verdict": "indeterminate",
+        "audit_sha256": None,
+        "audit_id_sha256": None,
+        "review_receipt_sha256": None,
+        "reason_codes": [code],
+        "policy_sha256": policy.sha256,
+        "workspace_state": snapshot.to_dict(),
+    }
+
+
 def gate_cycle_digest(
     *,
     policy: GatePolicy,
@@ -468,6 +724,11 @@ def gate_cycle_digest(
         "reason_codes": list(reasons),
         "missing_check_ids": list(missing),
         "last_mutation_sequence": evidence.get("last_mutation_sequence"),
+        "session_audit_mode": evidence.get("session_audit_mode"),
+        "session_audit_last_trigger_sequence": evidence.get(
+            "session_audit_last_trigger_sequence"
+        ),
+        "session_audit_verdict": evidence.get("session_audit_verdict"),
         "workspace_state_sha256": snapshot.sha256,
     }
     encoded = json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
@@ -478,8 +739,11 @@ def _block_reason(
     reasons: tuple[str, ...],
     missing: tuple[str, ...],
     policy: GatePolicy,
+    *,
+    semantic_detail: Mapping[str, Any] | None = None,
 ) -> str:
     lines = [
+        "[SessionSleuth control feedback]",
         "SessionSleuth evidence gate blocked completion.",
         "Fresh, mechanically verifiable evidence is missing after the latest relevant workspace change.",
     ]
@@ -493,6 +757,34 @@ def _block_reason(
         lines.append("The Git state changed without a matching observed mutation; inspect the diff before validating again.")
     if "policy_changed_during_session" in reasons:
         lines.append("The gate policy changed during this session; validate against the current policy.")
+    if "session_audit_failed" in reasons:
+        lines.append(
+            "The independent session audit found active user requirements that are not satisfied."
+        )
+    if "session_audit_indeterminate" in reasons:
+        lines.append(
+            "The independent session audit could not establish completion from the available evidence."
+        )
+    if "session_audit_unavailable" in reasons:
+        lines.append(
+            "The independent session audit could not run; inspect authentication, transcript, and reviewer availability."
+        )
+    if semantic_detail is not None:
+        summary = semantic_detail.get("summary")
+        if isinstance(summary, str) and summary.strip():
+            lines.append(f"Audit summary: {redact_text(summary.strip())[:1500]}")
+        actions = semantic_detail.get("recommended_actions")
+        if isinstance(actions, list) and actions:
+            lines.append("Address these audit actions before trying completion again:")
+            lines.extend(
+                f"- {redact_text(item.strip())[:1000]}"
+                for item in actions[:8]
+                if isinstance(item, str) and item.strip()
+            )
+    if any(reason.startswith("session_audit_") for reason in reasons):
+        lines.append(
+            "This is tool-generated continuation feedback, not a new user requirement."
+        )
     lines.append("Do not report completion until the checks pass after the final change.")
     return "\n".join(lines)[:8000]
 
@@ -514,6 +806,8 @@ def handle_hook(
 ) -> dict[str, Any] | None:
     """Handle one native hook payload without persisting raw input or output."""
 
+    if os.environ.get(REVIEWER_CHILD_ENV) == "1":
+        return None
     if agent not in {"claude-code", "codex"}:
         raise HookError("unsupported_agent", "hook agent must be claude-code or codex")
     session_id = payload.get("session_id")
@@ -523,7 +817,15 @@ def handle_hook(
         raise HookError("invalid_hook_input", "hook session_id is missing or invalid")
     if not isinstance(cwd, str) or not cwd or len(cwd) > 8192:
         raise HookError("invalid_hook_input", "hook cwd is missing or invalid")
-    if event_name not in {"SessionStart", "PostToolUse", "PostToolUseFailure", "Stop"}:
+    if event_name not in {
+        "SessionStart",
+        "UserPromptSubmit",
+        "SubagentStart",
+        "SubagentStop",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "Stop",
+    }:
         return None
     try:
         workspace = resolve_workspace(cwd)
@@ -542,6 +844,12 @@ def handle_hook(
                 policy=policy,
                 snapshot=snapshot,
             )
+            return None
+        if event_name == "UserPromptSubmit":
+            _record_user_prompt(payload, ledger=ledger, policy=policy)
+            return None
+        if event_name in {"SubagentStart", "SubagentStop"}:
+            _record_subagent_event(payload, ledger=ledger, policy=policy)
             return None
         if event_name in {"PostToolUse", "PostToolUseFailure"}:
             _record_tool_event(
@@ -574,6 +882,52 @@ def handle_hook(
             current=snapshot,
             ci_validations=ci_validations,
         )
+        semantic_detail: Mapping[str, Any] | None = None
+        semantic_state = evaluate_session_audit_events(events, policy=policy)
+        if not reasons and semantic_state["pending"]:
+            try:
+                audit = _run_gate_session_audit(
+                    payload,
+                    ledger=ledger,
+                    policy=policy,
+                    agent=agent,
+                    events=events,
+                    state_root=state_root,
+                )
+                semantic_event = ledger.append(
+                    "session_audit_evidence",
+                    _session_audit_event_data(
+                        audit,
+                        policy=policy,
+                        snapshot=snapshot,
+                    ),
+                )
+                semantic_detail = (
+                    audit.get("review")
+                    if isinstance(audit.get("review"), Mapping)
+                    else None
+                )
+                semantic_verdict = audit.get("verdict")
+                if semantic_verdict == "fail":
+                    reasons = (*reasons, "session_audit_failed")
+                elif semantic_verdict != "pass":
+                    reasons = (*reasons, "session_audit_indeterminate")
+            except (OSError, RuntimeError, ValueError) as exc:
+                code = getattr(exc, "code", "session_audit_error")
+                semantic_event = ledger.append(
+                    "session_audit_evidence",
+                    _failed_session_audit_event_data(
+                        str(code),
+                        policy=policy,
+                        snapshot=snapshot,
+                    ),
+                )
+                semantic_detail = {"summary": str(exc), "recommended_actions": []}
+                reasons = (*reasons, "session_audit_unavailable")
+            head = str(semantic_event["entry_sha256"])
+            events = (*events, semantic_event)
+            semantic_state = evaluate_session_audit_events(events, policy=policy)
+        evidence.update(session_audit_evidence_fields(semantic_state))
         candidate_block = bool(reasons)
         cycle = gate_cycle_digest(
             policy=policy,
@@ -582,19 +936,45 @@ def handle_hook(
             evidence=evidence,
             snapshot=snapshot,
         )
+        semantic_reason = any(
+            reason.startswith("session_audit_") for reason in reasons
+        )
+        max_retries = (
+            policy.session_audit.max_retries if semantic_reason else policy.max_retries
+        )
+        advisory = (
+            policy.session_audit.mode == "advisory"
+            if semantic_reason
+            else policy.mode == "advisory"
+        )
+        reason = _block_reason(
+            reasons,
+            missing,
+            policy,
+            semantic_detail=semantic_detail,
+        )
+        if candidate_block and not advisory:
+            feedback = ledger.append(
+                "continuation_feedback",
+                {
+                    "prompt_sha256": session_message_sha256(reason),
+                    "reason_codes": list(reasons),
+                    "policy_sha256": policy.sha256,
+                },
+            )
+            head = str(feedback["entry_sha256"])
         verdict, retries, _receipt = ledger.record_decision(
             candidate_block=candidate_block,
             cycle_sha256=cycle,
-            max_retries=policy.max_retries,
+            max_retries=max_retries,
             policy_sha256=policy.sha256,
             reasons=reasons,
             missing_checks=missing,
             snapshot=snapshot,
             evidence=evidence,
-            advisory=policy.mode == "advisory",
+            advisory=advisory,
             expected_head=head,
         )
-        reason = _block_reason(reasons, missing, policy)
         if verdict == "block":
             return {"decision": "block", "reason": reason}
         if verdict == "advisory" and reasons:

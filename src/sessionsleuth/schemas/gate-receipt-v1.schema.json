@@ -57,6 +57,26 @@
         },
         "security_observation_codes": {"type": "array", "items": {"type": "string"}},
         "state_binding": {"enum": ["git-and-ledger", "ledger-only"]},
+        "session_audit_mode": {
+          "enum": ["off", "advisory", "enforce"]
+        },
+        "session_audit_pending": {"type": "boolean"},
+        "session_audit_last_trigger_sequence": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "session_audit_verdict": {
+          "type": ["string", "null"],
+          "enum": ["pass", "fail", "indeterminate", null]
+        },
+        "session_audit_sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "session_audit_review_receipt_sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$"
+        },
         "ledger_event_count": {"type": "integer", "minimum": 1},
         "ledger_head_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "workspace_state": {

@@ -20,7 +20,8 @@ addresses these problems through four separate trust paths:
 - **Forensic mode** converts existing Claude Code and Codex JSONL artifacts into
   a content-minimized timeline, deterministic findings, and a verifiable report.
 - **Gate mode** uses native lifecycle hooks to require fresh validation evidence
-  after the final relevant change before the agent can stop.
+  after the final relevant change before the agent can stop. An opt-in session
+  assurance policy can also require a fresh independent requirement audit.
 - **Delegation review** records what was assigned, launches a fresh read-only
   Codex or Claude Code reviewer, and keeps failed or indeterminate work in a
   private follow-up inbox.
@@ -28,12 +29,13 @@ addresses these problems through four separate trust paths:
   cancelled requirements from existing conversations, then sends only the
   active set to a separate fresh workspace reviewer.
 
-Forensic and gate modes require no SDK, proxy, model call, cloud account,
-daemon, or telemetry backend. Delegation review and session audit are explicit
-commands that use already installed and authenticated agent CLIs. Their
-providers may receive redacted conversation text, the reconstructed goal,
-bounded workspace evidence, and files inspected by read-only tools. Gate mode
-is optional and requires explicit local setup.
+Forensic mode and the default deterministic gate require no SDK, proxy, model
+call, cloud account, daemon, or telemetry backend. Delegation review and session
+audit use already installed and authenticated agent CLIs. A session audit is
+normally explicit, but an opt-in completion-assurance policy can launch it from
+the native Stop hook. Providers may receive redacted conversation text, the
+reconstructed goal, bounded workspace evidence, and files inspected by
+read-only tools. Every hook mode is optional and requires explicit local setup.
 
 ## What It Delivers
 
@@ -45,6 +47,7 @@ is optional and requires explicit local setup.
 | Reliability review | Detects missing validation, unsupported completion claims, failed retries, ambiguous or unpaired calls, and partial acquisition |
 | Independent goal review | Evaluates explicit completion criteria for a bounded Git or non-Git workspace in a fresh Codex or Claude Code context |
 | Conversation-to-work audit | Recovers cited requirements from ordered session artifacts and verifies the active set without asking the user to rewrite the goal |
+| Automatic assurance loop | Tracks user turns and subagent completion structurally, runs mechanical checks first, then blocks Stop on a failed or indeterminate independent session audit |
 | Delegation inbox | Keeps verified, failed, indeterminate, and pending goals visible across agent sessions |
 | Native completion gate | Connects directly to Claude Code and Codex `Stop` and tool-result hooks without asking the model to judge itself |
 | State-bound evidence | Binds Git checks to HEAD and diff content; review can instead bind a bounded non-Git final-state filesystem digest |
@@ -84,9 +87,12 @@ sessionsleuth inbox
 ```
 
 `--current` is intentionally Codex-only and works when SessionSleuth is invoked
-from the active Codex process, including the bundled Skill. It matches the exact
+from the active Codex process, including a bundled Skill. It matches the exact
 `CODEX_THREAD_ID`; it never guesses from the globally newest log. In a separate
-terminal, or for Claude Code, provide explicit artifact paths.
+terminal, or for Claude Code, provide explicit artifact paths. Use
+`audit-agent-session` for a one-off requirement audit and
+`assure-agent-completion` when choosing between a one-off audit and a persistent
+completion gate.
 
 For work continued across sessions, pass artifacts in earliest-to-latest order.
 Partial parser coverage, low-confidence active items, or workspace mutation
@@ -126,6 +132,21 @@ mode, inspect normal sessions, then explicitly change the policy to `enforce`:
 sessionsleuth setup --agent auto --scope project --mode advisory
 sessionsleuth status
 ```
+
+To test autonomous completion assurance, explicitly enable the semantic layer
+in advisory mode. It runs only after deterministic evidence is current. A failed
+audit is returned to the working agent as continuation feedback; the same
+unresolved state stops after a bounded retry count and becomes `NEEDS_REVIEW`.
+
+```bash
+sessionsleuth setup --agent auto --scope project --mode advisory \
+  --session-audit advisory
+```
+
+This option can make two provider-backed agent calls at Stop: one fresh
+requirement historian and one separate read-only workspace reviewer. It is off
+by default. Review [Privacy](docs/PRIVACY.md) and begin with advisory mode before
+considering `--session-audit enforce`.
 
 `setup` creates a strict `.sessionsleuth/policy.json` when one does not exist
 and merges SessionSleuth handlers into `.claude/settings.json` and/or
@@ -288,9 +309,9 @@ adapters. A schema change can require a SessionSleuth update. See
 
 ## Why The Gate Is Different
 
-The gate is not a model prompt that asks an agent whether its own work is good.
-It is also not a dashboard or a receipt that proves only that a test command ran
-once. Its decision combines:
+The deterministic gate is not a model prompt that asks an agent whether its own
+work is good. It is also not a dashboard or a receipt that proves only that a
+test command ran once. Its decision combines:
 
 1. the observed ordering of mutations, failures, and validations;
 2. project policy that maps changed paths to required checks;
@@ -299,9 +320,11 @@ once. Its decision combines:
 5. a private, hash-chained ledger containing no raw prompt, command, or output;
 6. bounded continuation with an explicit manual-review outcome.
 
-A passing receipt means the configured mechanical evidence is fresh enough for
+A passing mechanical receipt means the configured evidence is fresh enough for
 the recorded state. It does not prove semantic correctness, test quality,
-authorization, or absence of an incident. See [Completion Gate](docs/GATE.md).
+authorization, or absence of an incident. When session assurance is enabled,
+that mechanical decision remains separate from a fresh semantic audit; neither
+result silently substitutes for the other. See [Completion Gate](docs/GATE.md).
 
 ## Trust Boundaries
 

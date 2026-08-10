@@ -136,6 +136,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     setup.add_argument("--scope", choices=("project", "user"), default="project")
     setup.add_argument("--mode", choices=("advisory", "enforce"), default="advisory")
+    setup.add_argument(
+        "--session-audit",
+        choices=("off", "advisory", "enforce"),
+        default="off",
+        help="opt-in independent requirement audit at Stop",
+    )
     setup.add_argument("--skip-policy", action="store_true")
     setup.add_argument("--dry-run", action="store_true")
     setup.add_argument("--format", choices=("text", "json"), default="text")
@@ -278,6 +284,12 @@ def _parser() -> argparse.ArgumentParser:
         choices=("init", "show", "validate", "audit", "replay"),
     )
     policy.add_argument("--mode", choices=("advisory", "enforce"), default="advisory")
+    policy.add_argument(
+        "--session-audit",
+        choices=("off", "advisory", "enforce"),
+        default="off",
+        help="session-audit mode for a newly initialized policy",
+    )
     policy.add_argument("--dry-run", action="store_true")
     policy.add_argument("--format", choices=("text", "json"), default="text")
     policy.add_argument(
@@ -527,6 +539,31 @@ def _print_operation(value: Mapping[str, object], *, output_format: str) -> None
 
 def _setup(args: argparse.Namespace) -> int:
     workspace = resolve_workspace(Path.cwd())
+    policy_result: dict[str, object] | None = None
+    if args.skip_policy and args.session_audit != "off":
+        raise ValueError("--session-audit requires policy setup")
+    if not args.skip_policy:
+        path, policy, changed = write_suggested_policy(
+            workspace,
+            mode=args.mode,
+            session_audit_mode=args.session_audit,
+            dry_run=bool(args.dry_run),
+        )
+        if (
+            args.session_audit != "off"
+            and policy.session_audit.mode != args.session_audit
+        ):
+            raise ValueError(
+                "the existing policy has a different session_audit mode; "
+                "review and update .sessionsleuth/policy.json explicitly"
+            )
+        policy_result = {
+            "path": str(path),
+            "changed": changed,
+            "mode": policy.mode,
+            "session_audit_mode": policy.session_audit.mode,
+            "sha256": policy.sha256,
+        }
     integrations = [
         install_hooks(
             agent,
@@ -536,19 +573,6 @@ def _setup(args: argparse.Namespace) -> int:
         ).to_dict()
         for agent in _selected_agents(args.agent, installed_only=True)
     ]
-    policy_result: dict[str, object] | None = None
-    if not args.skip_policy:
-        path, policy, changed = write_suggested_policy(
-            workspace,
-            mode=args.mode,
-            dry_run=bool(args.dry_run),
-        )
-        policy_result = {
-            "path": str(path),
-            "changed": changed,
-            "mode": policy.mode,
-            "sha256": policy.sha256,
-        }
     result: dict[str, object] = {
         "schema": "sessionsleuth.setup-result.v1",
         "action": "setup-dry-run" if args.dry_run else "setup",
@@ -746,8 +770,17 @@ def _policy(args: argparse.Namespace) -> int:
         path, policy, changed = write_suggested_policy(
             workspace,
             mode=args.mode,
+            session_audit_mode=args.session_audit,
             dry_run=bool(args.dry_run),
         )
+        if (
+            args.session_audit != "off"
+            and policy.session_audit.mode != args.session_audit
+        ):
+            raise ValueError(
+                "the existing policy has a different session_audit mode; "
+                "review and update .sessionsleuth/policy.json explicitly"
+            )
         result = {
             "schema": "sessionsleuth.policy-operation.v1",
             "action": "init-dry-run" if args.dry_run else "init",

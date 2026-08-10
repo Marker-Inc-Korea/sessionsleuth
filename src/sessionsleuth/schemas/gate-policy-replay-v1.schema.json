@@ -88,6 +88,9 @@
         "baseline_max_retries",
         "candidate_max_retries",
         "max_retries_changed",
+        "baseline_session_audit_mode",
+        "candidate_session_audit_mode",
+        "session_audit_changed",
         "required_check_ids_changed",
         "path_mapping_changed",
         "command_mapping_changed",
@@ -105,6 +108,13 @@
         "baseline_max_retries": {"type": "integer", "minimum": 1, "maximum": 8},
         "candidate_max_retries": {"type": "integer", "minimum": 1, "maximum": 8},
         "max_retries_changed": {"type": "boolean"},
+        "baseline_session_audit_mode": {
+          "enum": ["off", "advisory", "enforce"]
+        },
+        "candidate_session_audit_mode": {
+          "enum": ["off", "advisory", "enforce"]
+        },
+        "session_audit_changed": {"type": "boolean"},
         "required_check_ids_changed": {"type": "boolean"},
         "path_mapping_changed": {"type": "boolean"},
         "command_mapping_changed": {"type": "boolean"},

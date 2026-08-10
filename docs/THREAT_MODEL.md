@@ -38,10 +38,12 @@ hook-payload attestation service.
 | Report files are exposed by permissive defaults | Bundle mode `0700`; files mode `0600` |
 | Secrets or common Korean PII enter summaries | Type-only redaction markers with no value fingerprint |
 | A repository policy injects shell syntax | Policy commands are parsed only for argv-prefix comparison and are never executed by the hook |
-| A hook stores prompts, source, commands, or outputs | Gate state retains structural flags and domain-separated hashes only |
+| A hook exposes prompts, source, commands, or outputs | Gate state omits raw values; automatic assurance retains only a prompt byte count and domain-separated digest for freshness |
 | A passing check becomes stale after a later edit | Relevant mutation events reopen their policy check IDs |
 | An unsupported mutation changes Git state | Stop compares the latest observed state with the current bounded Git-state digest |
 | A Stop hook continues forever | Retries are bound to an unresolved evidence-cycle digest and end in `NEEDS_REVIEW` |
+| Tool-generated Stop feedback becomes a new requirement | Exact feedback digests are recorded and matching transcript messages are excluded from the next requirement ledger |
+| A semantic audit recursively triggers project hooks | Fresh reviewer processes carry an internal child marker; Codex also ignores user configuration and both adapters remain read-only |
 | Setup destroys existing agent hooks | Strict merge, idempotent marker, timestamped backup, and handler-only uninstall |
 | Concurrent hook writers corrupt the ledger | Per-session advisory lock, append-only writes, sequence checks, and full-chain verification at Stop |
 | A fabricated CI JSON claims passing checks | Digest verification plus explicit GitHub attestation or external HMAC authentication before import |
@@ -113,8 +115,9 @@ SessionSleuth does not establish:
   independent-review `pass`;
 - completeness or correctness of an LLM-reconstructed requirement ledger, even
   when every item cites a valid source message;
-- confidentiality after the user explicitly sends delegation and workspace
-  evidence or redacted session messages to a configured external agent provider.
+- confidentiality after the user explicitly runs review/audit or enables the
+  automatic session-audit policy that sends delegation and workspace evidence
+  or redacted session messages to a configured external agent provider.
 
 ## HMAC Policy
 

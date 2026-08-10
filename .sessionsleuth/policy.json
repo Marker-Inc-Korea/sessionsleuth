@@ -1,0 +1,25 @@
+{
+  "allow_unverified_paths": [
+    "**/*.md",
+    "**/*.mdx",
+    "LICENSE",
+    "CODE_OF_CONDUCT.md",
+    "SECURITY.md",
+    "SUPPORT.md"
+  ],
+  "checks": [
+    {
+      "command": "python3 -m pytest",
+      "id": "python-tests",
+      "paths": [
+        "**/*.py",
+        "pyproject.toml",
+        "tests/**"
+      ],
+      "required": true
+    }
+  ],
+  "max_retries": 3,
+  "mode": "advisory",
+  "schema": "sessionsleuth.gate-policy.v1"
+}

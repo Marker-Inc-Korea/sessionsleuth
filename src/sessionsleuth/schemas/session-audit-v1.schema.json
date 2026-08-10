@@ -61,12 +61,18 @@
       "required": [
         "message_count",
         "user_message_count",
-        "redacted_before_extraction"
+        "redacted_before_extraction",
+        "excluded_control_message_count"
       ],
       "properties": {
         "message_count": {"type": "integer", "minimum": 1, "maximum": 4096},
         "user_message_count": {"type": "integer", "minimum": 1, "maximum": 4096},
-        "redacted_before_extraction": {"type": "boolean"}
+        "redacted_before_extraction": {"type": "boolean"},
+        "excluded_control_message_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 128
+        }
       }
     },
     "extractor": {

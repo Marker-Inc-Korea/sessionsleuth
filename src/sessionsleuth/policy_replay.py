@@ -18,7 +18,12 @@ from .gate_state import (
     WorkspaceSnapshot,
     load_evidence_ledger,
 )
-from .hooks import evaluate_gate_events, gate_cycle_digest
+from .hooks import (
+    evaluate_gate_events,
+    evaluate_session_audit_events,
+    gate_cycle_digest,
+    session_audit_evidence_fields,
+)
 
 POLICY_REPLAY_SCHEMA = "sessionsleuth.gate-policy-replay.v1"
 MAX_REPLAY_LEDGERS = 64
@@ -94,6 +99,11 @@ def _policy_delta(baseline: GatePolicy, candidate: GatePolicy) -> dict[str, Any]
         reasons.append("path_mapping_not_replayable")
     if command_changed:
         reasons.append("command_mapping_not_replayable")
+    session_audit_enabled = (
+        baseline.session_audit.enabled or candidate.session_audit.enabled
+    )
+    if session_audit_enabled:
+        reasons.append("session_audit_not_replayable")
     return {
         "baseline_mode": baseline.mode,
         "candidate_mode": candidate.mode,
@@ -101,6 +111,9 @@ def _policy_delta(baseline: GatePolicy, candidate: GatePolicy) -> dict[str, Any]
         "baseline_max_retries": baseline.max_retries,
         "candidate_max_retries": candidate.max_retries,
         "max_retries_changed": baseline.max_retries != candidate.max_retries,
+        "baseline_session_audit_mode": baseline.session_audit.mode,
+        "candidate_session_audit_mode": candidate.session_audit.mode,
+        "session_audit_changed": baseline.session_audit != candidate.session_audit,
         "required_check_ids_changed": baseline_ids != candidate_ids,
         "path_mapping_changed": path_changed,
         "command_mapping_changed": command_changed,
@@ -321,6 +334,14 @@ def _replay_ledger(
                 current=snapshot,
             )
         )
+        baseline_evidence.update(
+            session_audit_evidence_fields(
+                evaluate_session_audit_events(
+                    events[:index],
+                    policy=baseline,
+                )
+            )
+        )
         baseline_cycle = gate_cycle_digest(
             policy=baseline,
             reasons=baseline_reasons,
@@ -361,6 +382,14 @@ def _replay_ledger(
                 transformed[:index],
                 policy=candidate,
                 current=snapshot,
+            )
+        )
+        candidate_evidence.update(
+            session_audit_evidence_fields(
+                evaluate_session_audit_events(
+                    transformed[:index],
+                    policy=candidate,
+                )
             )
         )
         candidate_cycle = gate_cycle_digest(

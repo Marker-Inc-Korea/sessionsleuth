@@ -1,4 +1,4 @@
-SessionSleuth 0.7.0 바로 사용하기
+SessionSleuth 0.8.0 바로 사용하기
 ================================
 
 준비
@@ -73,11 +73,38 @@ read-only Codex가 활성 요청과 현재 작업 폴더를 대조한다. --curr
 여러 로그가 한 작업으로 이어졌다면 오래된 것부터 최신 것 순서로 나열한다.
 
 
+방법 4: 완료할 때마다 자동 검증하고 실패만 에이전트에 반환
+-----------------------------------------------------------
+
+반복적으로 사용하는 프로젝트에서만 설정한다. 먼저 advisory로 동작과 비용을
+확인한다.
+
+  export PATH="/SessionSleuth/clone/경로/.venv/bin:$PATH"
+  cd /검증할/작업/폴더
+
+  sessionsleuth setup \
+    --agent auto \
+    --scope project \
+    --mode advisory \
+    --session-audit advisory
+
+Codex 또는 Claude Code를 다시 시작하고 훅을 검토해 신뢰한다. 이후 에이전트가
+완료를 시도하면 기계적 검사부터 확인하고, 필요한 경우에만 별도 요구사항 복원기와
+read-only reviewer를 자동 실행한다. 실패 항목은 메인 에이전트에 다시 전달되며,
+같은 상태가 반복되면 NEEDS_REVIEW로 멈춘다.
+
+session-audit은 provider 호출, 지연과 비용이 발생하므로 기본값이 off다. 실제
+세션 메시지는 gate 원장에 저장하지 않지만 비식별된 대화와 workspace 검토 정보가
+설정된 Codex 또는 Claude provider로 전달될 수 있다.
+
+
 Skill 설치
 ----------
 
   mkdir -p /검증할/작업/폴더/.agents/skills
   cp -R /SessionSleuth/clone/경로/skills/audit-agent-session \
+    /검증할/작업/폴더/.agents/skills/
+  cp -R /SessionSleuth/clone/경로/skills/assure-agent-completion \
     /검증할/작업/폴더/.agents/skills/
 
 SessionSleuth 가상환경을 PATH에 넣고 해당 폴더에서 Codex를 시작한다.
@@ -89,6 +116,7 @@ SessionSleuth 가상환경을 PATH에 넣고 해당 폴더에서 Codex를 시작
 Codex 대화에서 다음처럼 호출한다.
 
   $audit-agent-session 이 세션의 이전 요청까지 복원해서 현재 폴더를 검증해줘.
+  $assure-agent-completion 이 작업을 완료로 보고하기 전에 독립 검증해줘.
 
 
 결과 확인

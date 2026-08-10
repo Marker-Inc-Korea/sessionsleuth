@@ -39,6 +39,7 @@ MAX_SESSION_MESSAGE_BYTES = 256 * 1024
 MAX_SESSION_TRANSCRIPT_BYTES = 1536 * 1024
 MAX_ACTIVE_REQUIREMENTS = 32
 MAX_ASSISTANT_CONTEXT_PER_USER = 2
+MAX_EXCLUDED_CONTROL_MESSAGES = 128
 
 
 class SessionAuditError(ValueError):
@@ -75,6 +76,15 @@ def _canonical(value: Mapping[str, Any]) -> bytes:
 def _document_sha256(value: Mapping[str, Any]) -> str:
     return hashlib.sha256(
         b"sessionsleuth-session-audit-v1\0" + _canonical(value)
+    ).hexdigest()
+
+
+def session_message_sha256(text: str) -> str:
+    """Hash one normalized transcript message without retaining its text."""
+
+    normalized = text.strip().encode("utf-8", errors="replace")
+    return hashlib.sha256(
+        b"sessionsleuth-session-message-v1\0" + normalized
     ).hexdigest()
 
 
@@ -223,9 +233,12 @@ def _source_document(trace: SessionTrace, index: int) -> dict[str, Any]:
 
 def _collect_messages(
     traces: Sequence[SessionTrace],
-) -> tuple[list[SessionMessage], bool]:
+    *,
+    excluded_user_message_sha256: frozenset[str] = frozenset(),
+) -> tuple[list[SessionMessage], bool, int]:
     selected_events: list[tuple[int, Any]] = []
     assistant_context: list[tuple[int, Any]] = []
+    excluded_count = 0
     for source_index, trace in enumerate(traces, start=1):
         for event in trace.events:
             if event.kind != "message" or event.actor not in {"user", "assistant"}:
@@ -233,6 +246,14 @@ def _collect_messages(
             if event.actor == "assistant":
                 assistant_context.append((source_index, event))
                 assistant_context = assistant_context[-MAX_ASSISTANT_CONTEXT_PER_USER:]
+                continue
+            raw = event.private.get("text")
+            if (
+                isinstance(raw, str)
+                and session_message_sha256(raw) in excluded_user_message_sha256
+            ):
+                assistant_context.clear()
+                excluded_count += 1
                 continue
             selected_events.extend(assistant_context)
             assistant_context.clear()
@@ -286,7 +307,7 @@ def _collect_messages(
             "session_has_no_user_requests",
             "session contains no supported user messages",
         )
-    return messages, redacted
+    return messages, redacted, excluded_count
 
 
 def _build_extraction_prompt(
@@ -675,6 +696,7 @@ def audit_sessions(
     timeout_seconds: float = 600,
     max_budget_usd: float = 2.0,
     state_root: str | Path | None = None,
+    excluded_user_message_sha256: Sequence[str] = (),
 ) -> dict[str, Any]:
     if not 1 <= len(sources) <= MAX_SESSION_SOURCES:
         raise SessionAuditError(
@@ -690,6 +712,19 @@ def audit_sessions(
         raise SessionAuditError(
             "invalid_audit_budget",
             "agent budget must be greater than 0 and at most 100 USD",
+        )
+    excluded_hashes = frozenset(excluded_user_message_sha256)
+    if (
+        len(excluded_hashes) > MAX_EXCLUDED_CONTROL_MESSAGES
+        or any(
+            len(value) != 64
+            or any(character not in "0123456789abcdef" for character in value)
+            for value in excluded_hashes
+        )
+    ):
+        raise SessionAuditError(
+            "invalid_control_message_hashes",
+            "excluded control-message hashes are invalid or exceed their bound",
         )
     root = resolve_workspace(workspace)
     traces = [
@@ -715,7 +750,10 @@ def audit_sessions(
         _source_document(trace, index)
         for index, trace in enumerate(traces, start=1)
     ]
-    messages, transcript_redacted = _collect_messages(traces)
+    messages, transcript_redacted, excluded_control_count = _collect_messages(
+        traces,
+        excluded_user_message_sha256=excluded_hashes,
+    )
     worker_agent = (
         traces[0].agent
         if all(trace.agent == traces[0].agent for trace in traces)
@@ -863,6 +901,8 @@ def audit_sessions(
         audit_reason_codes.add("ambiguous_session_goal_ledger")
     if transcript_redacted:
         audit_reason_codes.add("session_transcript_redacted")
+    if excluded_control_count:
+        audit_reason_codes.add("control_messages_excluded")
     audit: dict[str, Any] = {
         "schema": SESSION_AUDIT_SCHEMA,
         "audit_id": str(uuid.uuid4()),
@@ -875,6 +915,7 @@ def audit_sessions(
                 1 for message in messages if message.actor == "user"
             ),
             "redacted_before_extraction": transcript_redacted,
+            "excluded_control_message_count": excluded_control_count,
         },
         "extractor": {
             "agent": extraction.agent,

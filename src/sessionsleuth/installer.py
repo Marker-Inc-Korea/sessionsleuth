@@ -97,12 +97,17 @@ def _hook_command(agent: str, *, scope: str) -> str:
     )
 
 
-def _handler(command: str) -> dict[str, Any]:
+def _handler(
+    command: str,
+    *,
+    timeout: int = 10,
+    status_message: str = "SessionSleuth evidence gate",
+) -> dict[str, Any]:
     return {
         "type": "command",
         "command": command,
-        "timeout": 10,
-        "statusMessage": "SessionSleuth evidence gate",
+        "timeout": timeout,
+        "statusMessage": status_message,
     }
 
 
@@ -110,8 +115,21 @@ def _required_groups(agent: str, command: str) -> dict[str, list[dict[str, Any]]
     matcher = _CLAUDE_TOOL_MATCHER if agent == "claude-code" else _CODEX_TOOL_MATCHER
     result: dict[str, list[dict[str, Any]]] = {
         "SessionStart": [{"hooks": [_handler(command)]}],
+        "UserPromptSubmit": [{"hooks": [_handler(command)]}],
+        "SubagentStart": [{"hooks": [_handler(command)]}],
+        "SubagentStop": [{"hooks": [_handler(command)]}],
         "PostToolUse": [{"matcher": matcher, "hooks": [_handler(command)]}],
-        "Stop": [{"hooks": [_handler(command)]}],
+        "Stop": [
+            {
+                "hooks": [
+                    _handler(
+                        command,
+                        timeout=1900,
+                        status_message="SessionSleuth completion assurance",
+                    )
+                ]
+            }
+        ],
     }
     if agent == "claude-code":
         result["PostToolUseFailure"] = [
