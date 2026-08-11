@@ -21,6 +21,8 @@ def test_bundled_schemas_have_stable_names() -> None:
         "ci-verification-receipt",
         "comparison",
         "compatibility",
+        "completion-evidence-case",
+        "completion-evidence-verification",
         "dashboard",
         "delegation-goal",
         "delegation-inbox",

@@ -662,6 +662,47 @@ def verify_and_store_ci_evidence(
     return receipt, output
 
 
+def discover_ci_receipts(
+    workspace: str | Path,
+    *,
+    state_root: str | Path | None = None,
+) -> tuple[dict[str, Any], ...]:
+    """Return every integrity-checked CI verification receipt for a workspace."""
+
+    root = resolve_workspace(workspace)
+    workspace_sha256 = workspace_locator_sha256(root)
+    directory = state_home(state_root) / workspace_sha256 / "ci"
+    try:
+        metadata = directory.lstat()
+    except FileNotFoundError:
+        return ()
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise CIEvidenceError("unsafe_ci_state", "CI state directory is unsafe")
+    candidates = sorted(directory.iterdir(), key=lambda item: item.name)
+    if len(candidates) > MAX_CI_RECEIPTS:
+        raise CIEvidenceError("too_many_ci_receipts", "CI receipt count exceeds its bound")
+    receipts: list[dict[str, Any]] = []
+    for path in candidates:
+        try:
+            item = path.lstat()
+        except OSError as exc:
+            raise CIEvidenceError("unsafe_ci_state", "CI state changed during discovery") from exc
+        if (
+            stat.S_ISLNK(item.st_mode)
+            or not stat.S_ISREG(item.st_mode)
+            or path.suffix != ".json"
+        ):
+            raise CIEvidenceError("unexpected_ci_state", "CI state contains an unexpected file")
+        receipt = _validate_receipt(read_bounded_json(path, maximum=MAX_CI_RECEIPT_BYTES))
+        if receipt.get("workspace_sha256") != workspace_sha256:
+            raise CIEvidenceError("ci_receipt_workspace_mismatch", "CI receipt workspace differs")
+        receipts.append(dict(receipt))
+    receipts.sort(
+        key=lambda item: (str(item.get("verified_at")), str(item.get("receipt_sha256")))
+    )
+    return tuple(receipts)
+
+
 def load_trusted_ci_validations(
     workspace: str | Path,
     *,

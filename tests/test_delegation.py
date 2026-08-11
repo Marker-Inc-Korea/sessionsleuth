@@ -648,6 +648,35 @@ def test_claude_adapter_extracts_structured_output(
     assert result.output["recommended_actions"] == ["Run the repository test suite."]
 
 
+def test_review_prompt_includes_verified_completion_case_metadata() -> None:
+    goal = {
+        "objective": "Ship the release.",
+        "criteria": [{"id": "C1", "text": "release evidence is present"}],
+        "constraints": [],
+    }
+    prompt = build_review_prompt(
+        goal,
+        repository_evidence="release.py changed",
+        workspace_sha256="a" * 64,
+        gate_evidence=None,
+        completion_case_evidence={
+            "available": True,
+            "case_sha256": "b" * 64,
+            "artifacts": [
+                {"role": "wheel", "sha256": "c" * 64, "size_bytes": 42}
+            ],
+        },
+    ).decode("utf-8")
+
+    assert (
+        '<completion_evidence_case trust="deterministically-verified-integrity-metadata">'
+        in prompt
+    )
+    assert '"case_sha256": "' + ("b" * 64) + '"' in prompt
+    assert '"role": "wheel"' in prompt
+    assert "test scope are semantically accurate or adequate" in prompt
+
+
 def test_auto_reviewer_falls_back_when_preferred_agent_is_not_authenticated(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -46,6 +46,7 @@ MAX_REVIEW_STATE_BYTES = 2 * 1024 * 1024
 MAX_REPOSITORY_STATUS_BYTES = 256 * 1024
 MAX_REPOSITORY_DIFF_BYTES = 768 * 1024
 MAX_DELEGATIONS = 1000
+MAX_REVIEWS_PER_GOAL = 1000
 _REASON_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,127}")
 
 
@@ -400,6 +401,7 @@ def review_goal(
     max_budget_usd: float = 2.0,
     state_root: str | Path | None = None,
     indeterminate_reason_codes: Sequence[str] = (),
+    completion_case_evidence: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     root = resolve_workspace(workspace)
     goal_value = _validate_goal(goal, workspace=root)
@@ -439,6 +441,7 @@ def review_goal(
             repository_evidence=_repository_evidence(before_capture),
             workspace_sha256=before.sha256,
             gate_evidence=gate,
+            completion_case_evidence=completion_case_evidence,
         )
         criterion_ids = [str(item["id"]) for item in goal_value["criteria"]]
         adapter_reason_codes = (
@@ -586,6 +589,11 @@ def review_goal(
             "criteria_source": goal_value["criteria_source"],
             "semantic_verdict_is_ground_truth": False,
             "mechanical_gate_evidence": gate,
+            "completion_evidence_case": (
+                dict(completion_case_evidence)
+                if completion_case_evidence is not None
+                else {"available": False}
+            ),
         },
         "workspace": {
             "git_head": git_head(root),
@@ -606,10 +614,7 @@ def review_goal(
     return receipt
 
 
-def _load_latest_review(directory: Path) -> dict[str, Any] | None:
-    path = directory / "latest-review.json"
-    if not path.exists() and not path.is_symlink():
-        return None
+def _load_review_file(path: Path) -> dict[str, Any]:
     try:
         value = read_bounded_json(path, maximum=MAX_REVIEW_STATE_BYTES)
     except ValueError as exc:
@@ -638,6 +643,13 @@ def _load_latest_review(directory: Path) -> dict[str, Any] | None:
     return value
 
 
+def _load_latest_review(directory: Path) -> dict[str, Any] | None:
+    path = directory / "latest-review.json"
+    if not path.exists() and not path.is_symlink():
+        return None
+    return _load_review_file(path)
+
+
 def load_latest_review(
     workspace: str | Path,
     goal_id: str,
@@ -655,6 +667,49 @@ def load_latest_review(
     ):
         raise DelegationError("invalid_review_state", "latest review is bound to another goal")
     return dict(review) if review is not None else None
+
+
+def discover_goal_reviews(
+    workspace: str | Path,
+    goal_id: str,
+    *,
+    state_root: str | Path | None = None,
+) -> tuple[dict[str, Any], ...]:
+    """Return every integrity-checked review retained for one goal."""
+
+    root = resolve_workspace(workspace)
+    goal = load_goal(root, goal_id, state_root=state_root)
+    directory = _goal_directory(root, goal_id, state_root) / "reviews"
+    try:
+        metadata = directory.lstat()
+    except FileNotFoundError:
+        return ()
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise DelegationError("invalid_review_state", "review history directory is unsafe")
+    paths: list[Path] = []
+    for candidate in directory.iterdir():
+        try:
+            item = candidate.lstat()
+        except OSError as exc:
+            raise DelegationError(
+                "invalid_review_state",
+                "review history changed during discovery",
+            ) from exc
+        if stat.S_ISLNK(item.st_mode):
+            raise DelegationError("invalid_review_state", "review history contains a symlink")
+        if stat.S_ISREG(item.st_mode) and candidate.suffix == ".json":
+            paths.append(candidate)
+        if len(paths) > MAX_REVIEWS_PER_GOAL:
+            raise DelegationError("review_limit_exceeded", "review history exceeds its bound")
+    reviews = [_load_review_file(path) for path in paths]
+    for review in reviews:
+        if (
+            review.get("goal_id") != goal["goal_id"]
+            or review.get("goal_sha256") != goal["goal_sha256"]
+        ):
+            raise DelegationError("invalid_review_state", "review is bound to another goal")
+    reviews.sort(key=lambda item: (str(item.get("created_at")), str(item.get("review_id"))))
+    return tuple(dict(review) for review in reviews)
 
 
 def delegation_inbox(

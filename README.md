@@ -53,6 +53,8 @@ read-only tools. Every hook mode is optional and requires explicit local setup.
 | Delegation inbox | Keeps verified, failed, indeterminate, and pending goals visible across agent sessions |
 | Multi-project dashboard | Aggregates inbox, gate, and latest session-audit state for explicitly selected workspaces without showing raw paths by default |
 | Agent-forensics ontology | Connects workspaces, sessions, versioned requirements, evidence, reviews, snapshots, and gate receipts in a deterministic privacy-preserving graph |
+| Temporal evidence and re-verification | Preserves retained review and gate history, marks snapshot-bound evidence stale, and identifies affected requirements and check IDs |
+| Completion evidence case | Packages current workspace binding, retained receipts, graph provenance, and explicit release artifacts into one independently verifiable private bundle |
 | Calibration harness | Scores human-labelled real-task cohorts for requirement status accuracy, active recall, false-pass, indeterminate, latency, and cost |
 | Format compatibility sampling | Checks bounded recent Codex and Claude Code samples against a minimum parser-coverage policy |
 | Native completion gate | Connects directly to Claude Code and Codex `Stop` and tool-result hooks without asking the model to judge itself |
@@ -281,6 +283,7 @@ indeterminate, or otherwise open requirements without invoking another model:
 sessionsleuth ontology build --workspace ../api --workspace ../web \
   --output agent-forensics.json
 sessionsleuth ontology query agent-forensics.json --open-requirements
+sessionsleuth ontology query agent-forensics.json --reverification-plan
 sessionsleuth schema agent-forensics-ontology
 sessionsleuth schema agent-forensics-query
 ```
@@ -288,6 +291,34 @@ sessionsleuth schema agent-forensics-query
 Goal, requirement, review, evidence-reference, session-ID, source-name, and path
 text are omitted by default. `--include-content` and `--show-paths` are separate
 explicit disclosures. See [AI Agent Forensics Ontology](docs/ONTOLOGY.md).
+
+Build a portable private completion case outside the captured workspace. Release
+artifacts are copied only when explicitly named, and an optional HMAC key remains
+external to the bundle:
+
+```bash
+sessionsleuth case build --workspace . --output ../release-case \
+  --artifact wheel=dist/sessionsleuth-0.11.0-py3-none-any.whl \
+  --artifact sbom=dist/sbom.spdx.json
+sessionsleuth case verify ../release-case --workspace .
+sessionsleuth schema completion-evidence-case
+sessionsleuth schema completion-evidence-verification
+```
+
+Use `--hmac-key-file /secure/case.key` on both commands when authenticity must
+be checked against externally managed key material. See
+[Completion Evidence Case](docs/EVIDENCE_CASE.md).
+
+Reuse a case as bounded evidence for a fresh semantic review. SessionSleuth
+verifies the case and its current-workspace binding before creating or loading
+the review goal, then sends only a content-minimized summary of verification
+checks, current gate/CI check scope, record counts, and artifact hashes:
+
+```bash
+sessionsleuth review --goal-id GOAL_ID --reviewer codex \
+  --evidence-case ../release-case \
+  --evidence-case-hmac-key-file /secure/case.key
+```
 
 Build a labelling template from completed session-audit receipts, replace every
 generated label with an independent human judgement, remove the
@@ -480,6 +511,10 @@ The agent-forensics ontology is also experimental. It provides a deterministic
 JSON graph and provenance contract, not OWL/RDF reasoning or proof that an LLM's
 recovered requirement and verdict are correct.
 
+Completion evidence cases provide portable integrity and current-state binding,
+not source-producer authenticity or proof that the configured tests and model
+reviews are adequate. HMAC authenticity depends on external key custody.
+
 ## Documentation
 
 | Document | Purpose |
@@ -490,6 +525,7 @@ recovered requirement and verdict are correct.
 | [Session Audit](docs/SESSION_AUDIT.md) | Requirement recovery, two-agent verification, Skill usage, and trust boundaries |
 | [Calibration](docs/CALIBRATION.md) | Human-labelled cohort format, metrics, thresholds, and interpretation |
 | [Agent Forensics Ontology](docs/ONTOLOGY.md) | Cross-session evidence graph, vocabulary, privacy defaults, and limits |
+| [Completion Evidence Case](docs/EVIDENCE_CASE.md) | Portable release evidence, workspace binding, artifact hashing, and verification boundaries |
 | [Korean Product Brief](docs/PRODUCT_BRIEF.ko.md) | Development rationale, user scenario, differentiation, demo, and rollout criteria |
 | [Policy Replay](docs/POLICY_REPLAY.md) | Bounded cohort replay and explicit indeterminate boundaries |
 | [CI Evidence](docs/CI_EVIDENCE.md) | Commit-bound CI trust, verification, receipts, and provider setup |

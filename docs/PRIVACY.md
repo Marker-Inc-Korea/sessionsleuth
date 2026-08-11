@@ -34,7 +34,8 @@ contract, but the resulting report is still potentially confidential.
 | Extracted requirement ledger | Strict bounded model output | Private title, objective, requirement text/status/confidence, acceptance criteria, uncertainty, and source-record references retained |
 | Calibration suite | Local bounded JSON | Audit path, source-artifact SHA-256, source line, human status/verdict labels, optional latency and cost; raw messages omitted |
 | Multi-project dashboard | Explicitly selected private state | Workspace name and locator hash, goal title/status/summary, gate and audit status; raw path only with `--show-paths` |
-| Agent-forensics ontology | Integrity-checked private goals, reviews, audits, and digest-verified latest gate receipt | Structural graph and content hashes by default; content only with `--include-content`, selected workspace paths only with `--show-paths`; raw transcript always omitted; legacy undigested gate receipts are excluded |
+| Agent-forensics ontology | Integrity-checked private goals, retained reviews, audits, gate chains/receipts, CI receipts, and current snapshot | Structural graph and content hashes by default; content only with `--include-content`, selected workspace paths only with `--show-paths`; raw transcript always omitted; legacy undigested gate receipts are excluded |
+| Completion evidence case | Integrity-checked private state and explicitly selected artifact files | Full retained goal/review/audit/gate/CI documents, privacy-default ontology, snapshot digests, and copied artifacts; raw session JSONL omitted; output is always private and may contain confidential requirements |
 | Compatibility sample | Bounded local session acquisition | Source base name/digest, coverage, warning and unsupported-type counts; raw path and content omitted |
 
 ## Redaction Classes
@@ -124,6 +125,21 @@ omitted. Imported receipts remove repository/run/ref locators but still reveal
 check IDs to the local account. HMAC keys and GitHub attestation bundles are
 external trust material and are never copied into a receipt.
 
+Completion evidence cases deliberately copy retained private evidence documents
+so another process can verify their native digests without access to the state
+directory. They can contain objective text, criteria, review summaries, redacted
+requirements, source anchors, policy/check identifiers, and every explicitly
+selected release artifact. Case directories use mode `0700` and files mode
+`0600`, but permission bits do not isolate users who share the same Unix UID.
+Review and minimize a case before transferring it.
+
+When `review --evidence-case` is used, SessionSleuth verifies the private case
+locally and sends the reviewer only bounded metadata: digests, verification and
+binding states, record counts, current gate/CI check IDs, stale-evidence count,
+and explicit artifact roles, sizes, and hashes. It does not put the case path,
+manifest documents, or copied artifact bytes into the prompt. Those identifiers
+can still reveal release structure and equality across runs.
+
 ## Safe Sharing Procedure
 
 1. Generate the report into the default private-permission bundle.
@@ -132,6 +148,7 @@ external trust material and are never copied into a receipt.
    patterns.
 4. Share only the minimum derivative needed by the recipient.
 5. Store HMAC keys separately from sealed report bundles.
+6. Treat completion evidence cases as private state, not as public reports.
 
 ## Local And Provider-Backed Paths
 
@@ -146,7 +163,9 @@ CLI with fixed arguments; it may contact GitHub unless `--bundle` is supplied.
 The explicit `sessionsleuth review` command invokes the installed Codex or
 Claude Code CLI and normally contacts its configured provider. That provider
 may receive the objective, criteria, bounded Git or filesystem evidence, and any
-workspace content inspected by read-only tools. `audit-session` additionally
+workspace content inspected by read-only tools. With `--evidence-case`, it also
+receives the locally verified minimized case metadata described above.
+`audit-session` additionally
 sends redacted session messages to a requirement-extractor invocation before a
 separate review invocation. An explicitly enabled automatic `session_audit`
 gate invokes the same provider-backed path from the Stop hook; it is not a

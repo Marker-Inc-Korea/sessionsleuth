@@ -17,6 +17,8 @@ _SCHEMA_FILES = {
     "ci-verification-receipt": "ci-verification-receipt-v1.schema.json",
     "comparison": "comparison-v1.schema.json",
     "compatibility": "compatibility-v1.schema.json",
+    "completion-evidence-case": "completion-evidence-case-v1.schema.json",
+    "completion-evidence-verification": "completion-evidence-verification-v1.schema.json",
     "dashboard": "dashboard-v1.schema.json",
     "delegation-goal": "delegation-goal-v1.schema.json",
     "delegation-inbox": "delegation-inbox-v1.schema.json",

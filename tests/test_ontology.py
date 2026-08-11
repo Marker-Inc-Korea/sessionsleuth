@@ -7,7 +7,12 @@ from jsonschema import Draft202012Validator
 
 from sessionsleuth.cli import main
 from sessionsleuth.contracts import load_schema
-from sessionsleuth.gate_state import workspace_locator_sha256
+from sessionsleuth.delegation import create_goal
+from sessionsleuth.gate_state import (
+    EvidenceLedger,
+    workspace_locator_sha256,
+    workspace_snapshot,
+)
 from sessionsleuth.ontology import (
     OntologyError,
     build_forensics_ontology,
@@ -285,3 +290,192 @@ def test_ontology_cli_builds_and_queries_graph(tmp_path: Path, capsys) -> None:
     output = capsys.readouterr().out
     assert "FAILED" in output
     assert "Use the final private design" not in output
+
+
+def test_ontology_preserves_gate_history_and_plans_stale_reverification(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    target = workspace / "result.txt"
+    target.write_text("first", encoding="utf-8")
+    state = tmp_path / "state"
+    audit_path = _write_audit(workspace, state)
+    before = workspace_snapshot(workspace, allow_filesystem=True)
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    audit["verdict"] = "pass"
+    audit["review"]["verdict"] = "pass"
+    audit["review"]["model_verdict"] = "pass"
+    audit["review"]["workspace"] = {
+        "before": before.to_dict(),
+        "after": before.to_dict(),
+    }
+    audit["ledger"]["requirements"][1]["review"]["verdict"] = "pass"
+    audit.pop("audit_sha256")
+    audit["audit_sha256"] = hashlib.sha256(
+        b"sessionsleuth-session-audit-v1\0" + _canonical(audit)
+    ).hexdigest()
+    audit_path.write_text(json.dumps(audit), encoding="utf-8")
+    ledger = EvidenceLedger(
+        workspace=workspace,
+        session_id="temporal-session",
+        agent="codex",
+        root=state,
+    )
+    for sequence in range(2):
+        ledger.append(
+            "gate_decision",
+            {
+                "verdict": "pass",
+                "cycle_sha256": chr(ord("a") + sequence) * 64,
+                "reason_codes": [],
+                "missing_check_ids": ["python-tests"],
+                "policy_sha256": "d" * 64,
+                "workspace_state_sha256": before.sha256,
+                "retry_count": 0,
+            },
+        )
+    target.write_text("second", encoding="utf-8")
+
+    graph = build_forensics_ontology([workspace], state_root=state)
+    result = query_forensics_ontology(graph, reverification_plan=True)
+
+    Draft202012Validator(load_schema("agent-forensics-ontology")).validate(graph)
+    Draft202012Validator(load_schema("agent-forensics-query")).validate(result)
+    assert graph["counts"]["historical_gate_events"] == 2
+    assert graph["counts"]["stale_nodes"] >= 4
+    assert result["reverification"]["required"] is True
+    assert result["reverification"]["requirement_ids"]
+    assert result["reverification"]["check_ids"] == ["python-tests"]
+    gate_order = [
+        edge
+        for edge in graph["edges"]
+        if edge["predicate"] == "preceded_by"
+        and edge["subject"].startswith("urn:sessionsleuth:gate-event:")
+    ]
+    assert len(gate_order) == 1
+
+
+def test_ontology_preserves_all_goal_reviews_and_marks_latest_pass_stale(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    target = workspace / "result.txt"
+    target.write_text("reviewed", encoding="utf-8")
+    state = tmp_path / "state"
+    goal = create_goal(
+        workspace,
+        objective="Complete the reviewed result",
+        criteria=("The result is complete",),
+        state_root=state,
+    )
+    snapshot = workspace_snapshot(workspace, allow_filesystem=True)
+    directory = (
+        state
+        / workspace_locator_sha256(workspace)
+        / "delegations"
+        / goal["goal_id"]
+    )
+    reviews = directory / "reviews"
+    reviews.mkdir(mode=0o700)
+    documents = []
+    for index, verdict in enumerate(("fail", "pass"), start=1):
+        review = {
+            "schema": "sessionsleuth.delegation-review.v1",
+            "review_id": f"{index}1111111-1111-4111-8111-111111111111",
+            "goal_id": goal["goal_id"],
+            "created_at": f"2026-08-11T00:0{index}:00Z",
+            "goal_sha256": goal["goal_sha256"],
+            "verdict": verdict,
+            "model_verdict": verdict,
+            "summary": f"review {index}",
+            "criteria": [
+                {
+                    "id": "C1",
+                    "verdict": verdict,
+                    "reason": f"review {index}",
+                    "evidence": [],
+                }
+            ],
+            "risks": [],
+            "recommended_actions": [],
+            "reason_codes": [],
+            "reviewer": {"agent": "codex", "fresh_context": True, "read_only": True},
+            "confidence": {},
+            "workspace": {
+                "before": snapshot.to_dict(),
+                "after": snapshot.to_dict(),
+            },
+        }
+        review["receipt_sha256"] = hashlib.sha256(
+            b"sessionsleuth-delegation-review-v1\0" + _canonical(review)
+        ).hexdigest()
+        (reviews / f"{review['review_id']}.json").write_text(
+            json.dumps(review),
+            encoding="utf-8",
+        )
+        documents.append(review)
+    (directory / "latest-review.json").write_text(
+        json.dumps(documents[-1]),
+        encoding="utf-8",
+    )
+    target.write_text("changed later", encoding="utf-8")
+
+    graph = build_forensics_ontology([workspace], state_root=state)
+    plan = query_forensics_ontology(graph, reverification_plan=True)
+
+    assert graph["counts"]["historical_reviews"] == 2
+    goal_nodes = [node for node in graph["nodes"] if node["type"] == "goal"]
+    assert goal_nodes[0]["status"] == "stale"
+    review_order = [
+        edge
+        for edge in graph["edges"]
+        if edge["predicate"] == "preceded_by"
+        and edge["subject"].startswith("urn:sessionsleuth:review:")
+    ]
+    assert len(review_order) == 1
+    assert len(plan["reverification"]["review_ids"]) == 1
+
+
+def test_reverification_plan_ignores_stale_history_with_newer_evidence() -> None:
+    old_review = "urn:sessionsleuth:review:" + ("a" * 64)
+    current_review = "urn:sessionsleuth:review:" + ("b" * 64)
+    graph = {
+        "graph_sha256": "c" * 64,
+        "nodes": [
+            {
+                "id": old_review,
+                "type": "review",
+                "status": "stale",
+                "created_at": "2026-08-10T00:00:00Z",
+                "content_sha256": None,
+                "properties": {},
+            },
+            {
+                "id": current_review,
+                "type": "review",
+                "status": "pass",
+                "created_at": "2026-08-11T00:00:00Z",
+                "content_sha256": None,
+                "properties": {},
+            },
+        ],
+        "edges": [
+            {
+                "id": "urn:sessionsleuth:edge:" + ("d" * 64),
+                "subject": current_review,
+                "predicate": "preceded_by",
+                "object": old_review,
+                "status": "asserted",
+                "confidence": 1.0,
+                "source_document_sha256": "e" * 64,
+            }
+        ],
+    }
+
+    result = query_forensics_ontology(graph, reverification_plan=True)
+
+    assert result["reverification"]["required"] is False
+    assert result["reverification"]["review_ids"] == []
+    assert result["nodes"] == []

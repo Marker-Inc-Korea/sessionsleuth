@@ -179,6 +179,7 @@ sessionsleuth dashboard --workspace ../api --workspace ../web
 sessionsleuth ontology build --workspace ../api --workspace ../web \
   --output agent-forensics.json
 sessionsleuth ontology query agent-forensics.json --open-requirements
+sessionsleuth ontology query agent-forensics.json --reverification-plan
 ```
 
 기본 그래프에는 요청·요구사항·검토 요약·세션 ID·파일명·작업 경로 원문이
@@ -186,6 +187,33 @@ sessionsleuth ontology query agent-forensics.json --open-requirements
 공개됩니다. 이는 OWL/RDF 추론 엔진이 아니라 SessionSleuth의 검증된 상태를
 연결하는 버전형 JSON 온톨로지 계약입니다. 자세한 범위는
 [AI Agent Forensics Ontology](ONTOLOGY.md)를 확인하십시오.
+
+검증된 현재 작업공간 상태와 보관된 요청·검토·게이트·CI 증거, 명시적으로 선택한
+배포 산출물을 하나의 private case로 묶을 수 있습니다. 출력 경로는 검증 대상
+작업공간 밖이어야 합니다.
+
+```bash
+sessionsleuth case build --workspace . --output ../release-case \
+  --artifact wheel=dist/package.whl --artifact sbom=dist/sbom.spdx.json
+sessionsleuth case verify ../release-case --workspace .
+```
+
+HMAC을 사용할 경우 키는 case 밖에서 관리하고 두 명령 모두에
+`--hmac-key-file`을 지정합니다. 자세한 범위는
+[Completion Evidence Case](EVIDENCE_CASE.md)를 확인하십시오.
+
+검증된 case를 별도의 새 reviewer 근거로 재사용할 수도 있습니다.
+
+```bash
+sessionsleuth review --goal-id GOAL_ID --reviewer codex \
+  --evidence-case ../release-case \
+  --evidence-case-hmac-key-file /secure/case.key
+```
+
+case 무결성과 현재 작업공간 결합은 goal 생성 및 provider 호출 전에 검사됩니다.
+reviewer에는 case 원문이나 산출물 파일이 아니라 검증 상태, 현재 gate/CI check ID,
+record 수, 산출물 role·크기·해시만 제한적으로 전달됩니다. 산출물 존재 자체는 동작
+정확성의 증명이 아니므로 근거가 부족한 criterion은 계속 `INDETERMINATE`입니다.
 
 실제 작업 정확도는 사람이 독립적으로 검토한 세션 감사 라벨로 측정합니다.
 자동 생성 라벨은 그대로 점수화할 수 없으며, 자세한 계약과 지표는
@@ -272,6 +300,9 @@ extractor, reviewer와 재시도 횟수를 모두 명시하며, 기본값은 `of
 포렌식 온톨로지도 experimental workflow입니다. 관계마다 출처 문서 해시를
 남기지만, LLM이 복원한 요구사항이나 대체 관계가 의미적으로 정답임을 증명하지는
 않습니다.
+
+Completion evidence case는 현재 상태와 증거·배포 산출물의 결합을 재검증할 수
+있게 하지만, 테스트 자체의 충분성이나 LLM 판정의 정답성을 증명하지는 않습니다.
 
 리포트는 JSON, Markdown, 단독 실행 HTML로 생성됩니다. 원문 메시지,
 reasoning, tool result 본문은 공개 리포트 계약에 포함하지 않습니다. 다만

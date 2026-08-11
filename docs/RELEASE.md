@@ -45,7 +45,17 @@ python scripts/build_sbom.py --output dist/sessionsleuth-sbom.cdx.json
 python scripts/build_release_manifest.py --directory dist \
   --output dist/release-manifest.json
 sha256sum dist/*
+
+sessionsleuth case build --workspace . --output ../release-case \
+  --artifact wheel=dist/sessionsleuth-0.11.0-py3-none-any.whl \
+  --artifact sdist=dist/sessionsleuth-0.11.0.tar.gz \
+  --artifact sbom=dist/sessionsleuth-sbom.cdx.json \
+  --artifact manifest=dist/release-manifest.json
+sessionsleuth case verify ../release-case --workspace .
 ```
+
+Name every artifact explicitly. Keep the case outside the repository so its
+creation does not change the captured workspace.
 
 Build isolation can download the pinned build-system range. The runtime wheel
 must show `Requires-Dist` only for explicitly selected extras.

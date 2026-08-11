@@ -176,6 +176,18 @@ with externally managed shared key material. Either receipt is eligible only
 for the same current gate policy and clean commit; it supplements rather than
 rewrites the local event ledger.
 
+Completion evidence cases add a portable envelope over these existing trust
+paths. The case binds one current workspace snapshot to the ontology, retained
+goal/review/audit/gate/CI documents, complete retained gate chains, and copied
+release artifacts. Native document digests remain independently checked inside
+the case. The optional HMAC seal uses external key material; without that key,
+a local digest provides integrity but not hostile-writer authenticity.
+
+The ontology now retains event order for standalone reviews and gate decisions.
+Snapshot mismatch creates explicit `invalidated_by` relationships and stale
+states. Re-verification planning follows recorded assessment relationships and
+check IDs; it does not infer semantic dependencies from unstructured paths.
+
 ## Adding An Adapter
 
 An adapter implements `SessionParser`:

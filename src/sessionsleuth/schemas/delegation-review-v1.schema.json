@@ -100,7 +100,8 @@
       "properties": {
         "criteria_source": {"enum": ["explicit", "goal-only"]},
         "semantic_verdict_is_ground_truth": {"const": false},
-        "mechanical_gate_evidence": {"type": "object"}
+        "mechanical_gate_evidence": {"type": "object"},
+        "completion_evidence_case": {"type": "object"}
       }
     },
     "workspace": {

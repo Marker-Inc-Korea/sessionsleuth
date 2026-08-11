@@ -1081,28 +1081,11 @@ class EvidenceLedger:
             return verdict, block_count, receipt
 
 
-def latest_receipt(
-    workspace: str | Path,
+def _load_gate_receipt(
+    path: Path,
     *,
-    root: str | Path | None = None,
-) -> dict[str, Any] | None:
-    resolved = Path(workspace).expanduser().resolve(strict=True)
-    workspace_sha256 = workspace_locator_sha256(resolved)
-    directory = state_home(root) / workspace_sha256
-    if not directory.is_dir() or directory.is_symlink():
-        return None
-    candidates: list[tuple[int, Path]] = []
-    for child in directory.iterdir():
-        path = child / "latest-receipt.json"
-        try:
-            metadata = path.lstat()
-        except FileNotFoundError:
-            continue
-        if stat.S_ISREG(metadata.st_mode):
-            candidates.append((metadata.st_mtime_ns, path))
-    if not candidates:
-        return None
-    path = max(candidates, key=lambda item: item[0])[1]
+    workspace_sha256: str,
+) -> dict[str, Any]:
     value = _read_json_file(path, maximum=512 * 1024)
     if value.get("schema") != RECEIPT_SCHEMA:
         raise StateError("invalid_receipt", "latest receipt schema is unsupported")
@@ -1140,3 +1123,58 @@ def latest_receipt(
     if gate_receipt_integrity(value) == "invalid":
         raise StateError("invalid_receipt", "latest receipt digest verification failed")
     return value
+
+
+def discover_gate_receipts(
+    workspace: str | Path,
+    *,
+    root: str | Path | None = None,
+) -> tuple[dict[str, Any], ...]:
+    """Return every per-session latest receipt retained for one workspace."""
+
+    resolved = Path(workspace).expanduser().resolve(strict=True)
+    workspace_sha256 = workspace_locator_sha256(resolved)
+    directory = state_home(root) / workspace_sha256
+    try:
+        metadata = directory.lstat()
+    except FileNotFoundError:
+        return ()
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise StateError("unsafe_state_directory", "workspace state directory is unsafe")
+    candidates: list[Path] = []
+    for child in directory.iterdir():
+        try:
+            child_metadata = child.lstat()
+        except OSError as exc:
+            raise StateError("state_changed", "workspace state changed during discovery") from exc
+        if stat.S_ISLNK(child_metadata.st_mode):
+            raise StateError("unsafe_state_entry", "workspace state contains a symlink")
+        if not stat.S_ISDIR(child_metadata.st_mode):
+            continue
+        path = child / "latest-receipt.json"
+        try:
+            receipt_metadata = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(receipt_metadata.st_mode) or not stat.S_ISREG(receipt_metadata.st_mode):
+            raise StateError("invalid_receipt", "latest receipt is not a regular file")
+        candidates.append(path)
+        if len(candidates) > MAX_STATE_ENTRIES:
+            raise StateError("too_many_receipts", "gate receipt count exceeds its bound")
+    receipts = [
+        _load_gate_receipt(path, workspace_sha256=workspace_sha256)
+        for path in candidates
+    ]
+    receipts.sort(
+        key=lambda item: (str(item.get("created_at")), str(item.get("session_sha256")))
+    )
+    return tuple(receipts)
+
+
+def latest_receipt(
+    workspace: str | Path,
+    *,
+    root: str | Path | None = None,
+) -> dict[str, Any] | None:
+    receipts = discover_gate_receipts(workspace, root=root)
+    return dict(receipts[-1]) if receipts else None

@@ -42,6 +42,15 @@ timed-out preferred reviewer falls back once to the other installed CLI. The
 receipt records `preferred_reviewer_unavailable` and the original error code.
 An explicitly selected reviewer never changes silently.
 
+If a release or handoff has a completion evidence case, verify and expose its
+bounded metadata to the reviewer with `--evidence-case`. Use
+`--evidence-case-hmac-key-file` when the case is sealed. Case verification and
+current-workspace binding happen before goal creation and provider invocation;
+a failed case therefore cannot become semantic evidence or create a new pending
+goal. The provider receives only the minimized case summary described in
+[Completion Evidence Case](EVIDENCE_CASE.md), not the manifest or artifact
+bytes.
+
 ## Decision Flow
 
 ```mermaid
@@ -204,6 +213,8 @@ A receipt records independently inspectable dimensions instead of one score:
 - whether the workspace stayed unchanged during review;
 - whether the sticky mutation monitor was available and observed an event;
 - whether a mechanical gate receipt matched the exact reviewed state;
+- whether an optional completion case was deterministically verified and what
+  current gate/CI checks and explicit artifact hashes it actually contains;
 - model and criterion verdicts, evidence, risks, and reason codes.
 
 The initial workflow is experimental. Promotion requires measured false-pass,

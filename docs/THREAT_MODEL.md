@@ -19,6 +19,8 @@ hook-payload attestation service.
   private CI receipts;
 - private delegation objectives, criteria, semantic review receipts, and inbox;
 - private extracted requirement ledgers, session-audit receipts, and source bindings;
+- portable completion evidence cases, copied release artifacts, and external
+  case HMAC keys;
 - analyst confidence in what the report does and does not prove.
 
 ## Adversaries And Failures Considered
@@ -35,6 +37,11 @@ hook-payload attestation service.
 | An HMAC report is presented as unsigned | Verification with an expected key fails with `hmac_seal_required` |
 | Report rendering receives HTML content | HTML escaping, no JavaScript, no external assets, restrictive CSP |
 | Output overwrites existing evidence | Exclusive file creation and no-overwrite bundle directory |
+| Case creation invalidates its own workspace snapshot | Case output is rejected inside the captured workspace and an endpoint snapshot detects concurrent changes |
+| A copied case artifact is replaced or truncated | Bounded regular-file copy plus recorded size and SHA-256 verification |
+| A case omits or rewrites retained gate history | Complete retained gate-event chains and native event-digest verification |
+| A sealed case is verified without its key | HMAC-bearing cases fail closed when the external key is absent or wrong |
+| A case seal is stripped or an extra payload is added | External-key anti-downgrade policy plus exact case-directory artifact inventory |
 | Report files are exposed by permissive defaults | Bundle mode `0700`; files mode `0600` |
 | Secrets or common Korean PII enter summaries | Type-only redaction markers with no value fingerprint |
 | A repository policy injects shell syntax | Policy commands are parsed only for argv-prefix comparison and are never executed by the hook |
@@ -100,6 +107,8 @@ SessionSleuth does not establish:
 - resistance to a fully compromised analyst host or malicious Python runtime;
 - cryptographic non-repudiation. HMAC is shared-secret authentication, not a
   digital signature;
+- completeness after private state, logs, or gate ledgers were deleted before a
+  case was built;
 - semantic correctness from a `pass` receipt;
 - semantic equivalence between a check ID and the command actually run by a
   trusted CI workflow;
@@ -153,6 +162,9 @@ store the case-to-key-ID expectation separately and always pass the key during
 - A same-account process can rewrite a private goal or review and recompute its
   unkeyed digest. Receipt hashing detects accidental corruption and state
   mismatch, not hostile local non-repudiation.
+- An unsigned completion case can be rewritten together with its unkeyed case
+  digest. External HMAC key custody or CI attestation is required when hostile
+  same-account modification is in scope.
 - Cross-vendor review diversifies context and implementation, but correlated
   training data, shared misconceptions, and ambiguous requirements can still
   produce the same false pass.

@@ -76,6 +76,13 @@ The release gate covers:
   omission, supersession confidence, open-requirement queries, graph and gate
   receipt digest tamper rejection, legacy receipt exclusion, symlink rejection,
   and installed-wheel ontology CLI execution;
+- complete retained standalone-review and gate-event history, temporal ordering,
+  current snapshot invalidation, stale requirement propagation, CI receipt
+  projection, and deterministic re-verification planning;
+- portable completion evidence case schemas, current workspace endpoint binding,
+  embedded native record digests, complete gate-chain verification, copied
+  artifact size/hash checks, HMAC fail-closed behavior, tamper detection, and
+  end-to-end CLI operation;
 - schema-only smoke tests against locally observed Claude Code and Codex
   artifacts without committing or printing their content.
 
@@ -205,6 +212,32 @@ The calibration command is infrastructure for collecting representative
 accuracy evidence; the repository still has no independently labelled real-user
 cohort. Passing unit tests establish deterministic scorer and adapter behavior,
 not semantic accuracy, false-pass performance, or autonomous release fitness.
+
+The 0.11.0 local regression qualification passed 183 tests. Added cases cover
+portable evidence manifests, external-key HMAC verification, copied artifact
+tampering, live workspace mismatch, full retained gate chains, standalone
+review history, stale propagation, re-verification planning, minimized case
+metadata in reviewer prompts, current gate check scope, and rejection of a stale
+case before goal creation. This validates the deterministic contracts, not the
+semantic adequacy of a review or test suite. Distribution and installed-wheel
+qualification are recorded separately after the release artifacts are built.
+
+The final local distribution qualification also passed Ruff, strict mypy,
+version consistency, public-hygiene scanning over 139 files, source compilation,
+isolated sdist/wheel builds, a 71-entry wheel-content contract, and installation
+into a fresh virtual environment. The installed wheel built and verified an
+HMAC-sealed case containing the wheel, sdist, SBOM, release manifest, and
+checksums; all nine applicable integrity, inventory, seal, and live-workspace
+checks passed.
+
+A fresh authenticated Codex reviewer then consumed only the verified case
+summary and passed all five implementation criteria with an unchanged workspace
+and an available mutation monitor. Its read-only environment could not execute
+pytest because no writable temporary directory was available, so it explicitly
+based the verdict on implementation and test-source evidence. The separately
+executed 183-test run is deterministic operator evidence, not proof supplied by
+the LLM or by the artifact labels. This dogfood result demonstrates adapter and
+evidence-flow operability, not semantic-review accuracy.
 
 The 0.8.0 local qualification passed 153 tests together with Ruff, mypy,
 public-hygiene scanning, sdist and wheel builds, an installed-wheel CLI smoke

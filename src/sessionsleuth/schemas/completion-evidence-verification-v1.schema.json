@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:completion-evidence-verification:v1",
+  "title": "SessionSleuth completion evidence verification v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "verified_at", "case_id", "case_sha256", "verified", "authenticated", "seal_status", "workspace_bound", "checks"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.completion-evidence-verification.v1"},
+    "verified_at": {"type": "string", "minLength": 1},
+    "case_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "case_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "verified": {"type": "boolean"},
+    "authenticated": {"type": ["boolean", "null"]},
+    "seal_status": {"enum": ["absent", "not_checked", "verified", "failed"]},
+    "workspace_bound": {"type": ["boolean", "null"]},
+    "checks": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "detail"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "status": {"enum": ["pass", "fail"]},
+          "detail": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

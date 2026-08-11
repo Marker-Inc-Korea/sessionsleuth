@@ -5,6 +5,50 @@ versioning and the structure of Keep a Changelog.
 
 ## Unreleased
 
+## 0.11.0 - 2026-08-11
+
+### Added
+
+- Portable completion evidence cases that bind the current bounded workspace
+  snapshot, ontology graph, retained goals, reviews, session audits, complete
+  gate-event chains, gate receipts, CI receipts, and explicit release artifacts.
+- `case build` and `case verify` commands with canonical manifest digests,
+  optional external-key HMAC seals, copied artifact hashes, no-overwrite private
+  output, and optional live-workspace rebinding.
+- `review --evidence-case` support that verifies current-workspace binding before
+  goal creation and gives a fresh reviewer only bounded case, gate/CI check, and
+  artifact metadata rather than private manifest or artifact content.
+- Full retained standalone-review history, integrity-chained gate-decision
+  history, CI receipt nodes, current snapshot nodes, and temporal ordering in
+  the agent-forensics ontology.
+- Deterministic stale-evidence queries and a bounded requirement/review/check
+  re-verification plan through `ontology query --reverification-plan`.
+- Re-verification plans that preserve stale history for forensics but suppress
+  an older stale review or gate event after a newer event supersedes it.
+
+### Security
+
+- Case output must remain outside the captured workspace, artifacts are copied
+  through bounded regular-file reads, and an endpoint snapshot rejects a
+  workspace that changes while evidence is collected.
+- Sealed cases fail verification when the external HMAC key is absent or wrong.
+  Raw session JSONL is never copied; retained session-audit requirement text and
+  explicitly selected release artifacts remain private content.
+- Providing a key for an unsealed case fails as an anti-downgrade policy;
+  verification also rejects unregistered files, artifact symlinks, and files
+  that change while read.
+- Invalid, stale, or wrongly sealed review cases fail before provider invocation
+  and before a new delegation goal can be persisted.
+- Historical review, gate, and CI documents retain their native declared digest
+  checks in addition to the case-level canonical digest.
+
+### Validation
+
+- Added regression coverage for case schema validation, HMAC and workspace
+  binding, artifact tampering, CLI operation, historical review ordering, full
+  gate chains, stale propagation, superseded-history suppression, and
+  re-verification planning.
+
 ## 0.10.0 - 2026-08-11
 
 ### Added

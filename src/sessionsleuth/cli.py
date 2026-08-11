@@ -46,6 +46,13 @@ from .delegation import (
 )
 from .discovery import current_codex_session, latest_session
 from .doctor import render_doctor_text, run_doctor
+from .evidence_case import (
+    build_evidence_case,
+    evidence_case_review_summary,
+    render_case_text,
+    render_case_verification_text,
+    verify_evidence_case,
+)
 from .gate_policy import (
     load_policy,
     load_policy_file,
@@ -249,6 +256,14 @@ def _parser() -> argparse.ArgumentParser:
         help="Claude review budget cap; ignored by Codex",
     )
     review.add_argument("--state-dir", help=argparse.SUPPRESS)
+    review.add_argument(
+        "--evidence-case",
+        help="verified completion evidence case bound to the current workspace",
+    )
+    review.add_argument(
+        "--evidence-case-hmac-key-file",
+        help="external HMAC key required when the supplied case is sealed",
+    )
     review.add_argument("--format", choices=("text", "json"), default="text")
 
     audit_session = subparsers.add_parser(
@@ -423,8 +438,52 @@ def _parser() -> argparse.ArgumentParser:
     ontology_query.add_argument("--predicate", action="append", default=[])
     ontology_query.add_argument("--related-to")
     ontology_query.add_argument("--open-requirements", action="store_true")
+    ontology_query.add_argument(
+        "--stale-only",
+        action="store_true",
+        help="return evidence invalidated by the current workspace snapshot",
+    )
+    ontology_query.add_argument(
+        "--since",
+        help="return nodes created at or after an ISO-8601 timestamp",
+    )
+    ontology_query.add_argument(
+        "--reverification-plan",
+        action="store_true",
+        help="return stale requirements, reviews, gate evidence, and check IDs",
+    )
     ontology_query.add_argument("--format", choices=("text", "json"), default="text")
     ontology_query.add_argument("--output", help="write query result without overwriting")
+
+    evidence_case = subparsers.add_parser(
+        "case",
+        help="build or verify a portable completion evidence bundle",
+    )
+    case_actions = evidence_case.add_subparsers(dest="case_action", required=True)
+    case_build = case_actions.add_parser(
+        "build",
+        help="bind retained evidence and release artifacts to current workspace state",
+    )
+    case_build.add_argument("--workspace", default=".")
+    case_build.add_argument("--output", required=True)
+    case_build.add_argument(
+        "--artifact",
+        action="append",
+        default=[],
+        metavar="ROLE=PATH",
+        help="copy and hash an explicit release artifact; repeat as needed",
+    )
+    case_build.add_argument("--hmac-key-file")
+    case_build.add_argument("--state-dir", help=argparse.SUPPRESS)
+    case_build.add_argument("--format", choices=("text", "json"), default="text")
+    case_verify = case_actions.add_parser(
+        "verify",
+        help="verify case integrity and optional current workspace binding",
+    )
+    case_verify.add_argument("case")
+    case_verify.add_argument("--workspace")
+    case_verify.add_argument("--hmac-key-file")
+    case_verify.add_argument("--format", choices=("text", "json"), default="text")
 
     calibrate = subparsers.add_parser(
         "calibrate",
@@ -845,6 +904,23 @@ def _status(args: argparse.Namespace) -> int:
 
 def _review(args: argparse.Namespace) -> int:
     workspace = resolve_workspace(Path.cwd())
+    if args.evidence_case_hmac_key_file and not args.evidence_case:
+        raise DelegationError(
+            "invalid_review_arguments",
+            "--evidence-case-hmac-key-file requires --evidence-case",
+        )
+    completion_case_evidence = None
+    if args.evidence_case:
+        case_key = (
+            load_hmac_key(args.evidence_case_hmac_key_file)
+            if args.evidence_case_hmac_key_file
+            else None
+        )
+        completion_case_evidence = evidence_case_review_summary(
+            args.evidence_case,
+            workspace=workspace,
+            hmac_key=case_key,
+        )
     if args.goal_id:
         if args.title or args.criterion or args.constraint or args.worker != "auto":
             raise DelegationError(
@@ -872,6 +948,7 @@ def _review(args: argparse.Namespace) -> int:
             timeout_seconds=args.timeout,
             max_budget_usd=args.max_budget_usd,
             state_root=args.state_dir,
+            completion_case_evidence=completion_case_evidence,
         )
     except DelegationError as exc:
         raise DelegationError(
@@ -1004,6 +1081,9 @@ def _ontology(args: argparse.Namespace) -> int:
         predicates=args.predicate,
         related_to=args.related_to,
         open_requirements=bool(args.open_requirements),
+        stale_only=bool(args.stale_only),
+        since=args.since,
+        reverification_plan=bool(args.reverification_plan),
     )
     output = (
         json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
@@ -1016,6 +1096,44 @@ def _ontology(args: argparse.Namespace) -> int:
     else:
         print(output, end="")
     return EXIT_OK
+
+
+def _parse_case_artifacts(values: Sequence[str]) -> tuple[tuple[str, str], ...]:
+    artifacts: list[tuple[str, str]] = []
+    for value in values:
+        role, separator, path = value.partition("=")
+        if not separator or not role or not path:
+            raise ValueError("case artifacts must use ROLE=PATH")
+        artifacts.append((role, path))
+    return tuple(artifacts)
+
+
+def _case(args: argparse.Namespace) -> int:
+    key = load_hmac_key(args.hmac_key_file) if args.hmac_key_file else None
+    if args.case_action == "build":
+        result = build_evidence_case(
+            args.workspace,
+            args.output,
+            state_root=args.state_dir,
+            artifacts=_parse_case_artifacts(args.artifact),
+            hmac_key=key,
+        )
+        if args.format == "json":
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(f"Completion evidence case written: {Path(args.output).expanduser()}")
+            print(render_case_text(result), end="")
+        return EXIT_OK
+    result = verify_evidence_case(
+        args.case,
+        workspace=args.workspace,
+        hmac_key=key,
+    )
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(render_case_verification_text(result), end="")
+    return EXIT_OK if result["verified"] else EXIT_INTEGRITY
 
 
 def _calibrate(args: argparse.Namespace) -> int:
@@ -1307,6 +1425,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "inbox": _inbox,
         "dashboard": _dashboard,
         "ontology": _ontology,
+        "case": _case,
         "calibrate": _calibrate,
         "policy": _policy,
         "ci": _ci,

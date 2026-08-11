@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:completion-evidence-case:v1",
+  "title": "SessionSleuth completion evidence case v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "case_id", "created_at", "workspace", "ontology", "records", "artifacts", "counts", "privacy", "integrity"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.completion-evidence-case.v1"},
+    "case_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "created_at": {"type": "string", "minLength": 1},
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["locator_sha256", "snapshot"],
+      "properties": {
+        "locator_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "snapshot": {"$ref": "#/$defs/snapshot"}
+      }
+    },
+    "ontology": {"type": "object"},
+    "records": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {"$ref": "#/$defs/record"}
+    },
+    "artifacts": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {"$ref": "#/$defs/artifact"}
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["records", "artifacts", "artifact_bytes", "omitted_legacy_gate_receipts"],
+      "properties": {
+        "records": {"type": "integer", "minimum": 0, "maximum": 10000},
+        "artifacts": {"type": "integer", "minimum": 0, "maximum": 64},
+        "artifact_bytes": {"type": "integer", "minimum": 0, "maximum": 2147483648},
+        "omitted_legacy_gate_receipts": {"type": "integer", "minimum": 0, "maximum": 1000}
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["private_bundle", "raw_session_logs_included", "retained_redacted_requirement_text_included", "workspace_files_included_only_as_explicit_artifacts"],
+      "properties": {
+        "private_bundle": {"const": true},
+        "raw_session_logs_included": {"const": false},
+        "retained_redacted_requirement_text_included": {"type": "boolean"},
+        "workspace_files_included_only_as_explicit_artifacts": {"const": true}
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case_sha256", "hmac_key_id", "hmac_sha256"],
+      "properties": {
+        "case_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "hmac_key_id": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "hmac_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  },
+  "$defs": {
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sha256", "complete", "changed_entries"],
+      "properties": {
+        "kind": {"enum": ["git", "filesystem"]},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "complete": {"const": true},
+        "changed_entries": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "record_id", "schema", "record_sha256", "document"],
+      "properties": {
+        "kind": {"enum": ["session_audit", "goal", "review", "gate_receipt", "gate_event", "ci_receipt"]},
+        "record_id": {"type": "string", "minLength": 1},
+        "schema": {"type": "string", "minLength": 1},
+        "record_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "document": {"type": "object"}
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "sha256", "size_bytes", "stored_as"],
+      "properties": {
+        "role": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "size_bytes": {"type": "integer", "minimum": 0, "maximum": 536870912},
+        "stored_as": {"type": "string", "pattern": "^artifacts/[0-9]{3}-[0-9a-f]{64}(?:\\.[A-Za-z0-9]{1,12})?$"}
+      }
+    }
+  }
+}

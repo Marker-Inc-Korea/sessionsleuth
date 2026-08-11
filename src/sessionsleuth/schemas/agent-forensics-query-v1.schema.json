@@ -12,13 +12,16 @@
     "query": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["node_types", "statuses", "predicates", "related_to", "open_requirements"],
+      "required": ["node_types", "statuses", "predicates", "related_to", "open_requirements", "stale_only", "since", "reverification_plan"],
       "properties": {
         "node_types": {"type": "array", "items": {"type": "string"}},
         "statuses": {"type": "array", "items": {"type": "string"}},
         "predicates": {"type": "array", "items": {"type": "string"}},
         "related_to": {"type": ["string", "null"]},
-        "open_requirements": {"type": "boolean"}
+        "open_requirements": {"type": "boolean"},
+        "stale_only": {"type": "boolean"},
+        "since": {"type": ["string", "null"]},
+        "reverification_plan": {"type": "boolean"}
       }
     },
     "nodes": {"type": "array", "maxItems": 50000, "items": {"type": "object"}},
@@ -26,10 +29,24 @@
     "counts": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["nodes", "edges"],
+      "required": ["nodes", "edges", "stale_nodes"],
       "properties": {
         "nodes": {"type": "integer", "minimum": 0},
-        "edges": {"type": "integer", "minimum": 0}
+        "edges": {"type": "integer", "minimum": 0},
+        "stale_nodes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "reverification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required", "requirement_ids", "review_ids", "gate_evidence_ids", "check_ids", "reason_codes"],
+      "properties": {
+        "required": {"type": "boolean"},
+        "requirement_ids": {"type": "array", "items": {"type": "string"}},
+        "review_ids": {"type": "array", "items": {"type": "string"}},
+        "gate_evidence_ids": {"type": "array", "items": {"type": "string"}},
+        "check_ids": {"type": "array", "items": {"type": "string"}},
+        "reason_codes": {"type": "array", "items": {"type": "string"}}
       }
     }
   }

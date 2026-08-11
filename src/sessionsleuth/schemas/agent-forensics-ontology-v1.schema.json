@@ -12,14 +12,15 @@
     "scope": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["workspace_count", "content_disclosure", "path_disclosure", "historical_completeness", "semantic_verdict_is_ground_truth", "unverified_gate_receipts_omitted"],
+      "required": ["workspace_count", "content_disclosure", "path_disclosure", "historical_completeness", "semantic_verdict_is_ground_truth", "unverified_gate_receipts_omitted", "staleness_evaluated_workspaces"],
       "properties": {
         "workspace_count": {"type": "integer", "minimum": 1, "maximum": 100},
         "content_disclosure": {"type": "boolean"},
         "path_disclosure": {"type": "boolean"},
         "historical_completeness": {"type": "string", "minLength": 1},
         "semantic_verdict_is_ground_truth": {"const": false},
-        "unverified_gate_receipts_omitted": {"type": "integer", "minimum": 0, "maximum": 100}
+        "unverified_gate_receipts_omitted": {"type": "integer", "minimum": 0, "maximum": 1000},
+        "staleness_evaluated_workspaces": {"type": "integer", "minimum": 0, "maximum": 100}
       }
     },
     "vocabulary": {
@@ -102,12 +103,15 @@
     "counts": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["nodes", "edges", "source_documents", "open_requirements"],
+      "required": ["nodes", "edges", "source_documents", "open_requirements", "stale_nodes", "historical_reviews", "historical_gate_events"],
       "properties": {
         "nodes": {"type": "integer", "minimum": 0},
         "edges": {"type": "integer", "minimum": 0},
         "source_documents": {"type": "integer", "minimum": 0},
-        "open_requirements": {"type": "integer", "minimum": 0}
+        "open_requirements": {"type": "integer", "minimum": 0},
+        "stale_nodes": {"type": "integer", "minimum": 0},
+        "historical_reviews": {"type": "integer", "minimum": 0},
+        "historical_gate_events": {"type": "integer", "minimum": 0}
       }
     }
   }

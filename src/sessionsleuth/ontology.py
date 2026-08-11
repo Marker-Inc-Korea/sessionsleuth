@@ -10,13 +10,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .delegation import delegation_inbox, load_goal, load_latest_review
+from .ci_evidence import discover_ci_receipts
+from .delegation import (
+    delegation_inbox,
+    discover_goal_reviews,
+    load_goal,
+    load_latest_review,
+)
 from .gate_state import (
+    WorkspaceSnapshot,
+    discover_evidence_ledgers,
+    discover_gate_receipts,
     gate_receipt_integrity,
-    latest_receipt,
+    git_head,
+    load_evidence_ledger,
     read_bounded_json,
     resolve_workspace,
     workspace_locator_sha256,
+    workspace_snapshot,
 )
 from .session_goals import discover_session_audits, load_session_audit
 
@@ -26,7 +37,9 @@ MAX_ONTOLOGY_WORKSPACES = 100
 MAX_ONTOLOGY_NODES = 50_000
 MAX_ONTOLOGY_EDGES = 100_000
 MAX_ONTOLOGY_BYTES = 32 * 1024 * 1024
-_OPEN_REQUIREMENT_STATUSES = frozenset({"active", "failed", "needs_review", "pending"})
+_OPEN_REQUIREMENT_STATUSES = frozenset(
+    {"active", "failed", "needs_review", "pending", "stale"}
+)
 _CONFIDENCE = {"high": 0.9, "medium": 0.7, "low": 0.4}
 
 _CLASSES = (
@@ -42,6 +55,8 @@ _CLASSES = (
     ("evidence_anchor", "A bounded pointer to session or workspace evidence."),
     ("workspace_snapshot", "A content digest captured at a review boundary."),
     ("gate_receipt", "The latest policy-gate decision for a workspace session."),
+    ("gate_event", "One integrity-chained historical policy-gate decision."),
+    ("ci_receipt", "A cryptographically verified CI evidence receipt."),
 )
 
 _PREDICATES = (
@@ -57,6 +72,9 @@ _PREDICATES = (
     ("implements", ("agent",), ("goal",), "Records the agent named as the implementation worker."),
     ("bound_to", ("review", "gate_receipt"), ("workspace_snapshot",), "Binds a decision to workspace content."),
     ("resulted_in", ("session_audit",), ("review",), "Connects an audit run to its review receipt."),
+    ("current_for", ("workspace_snapshot",), ("workspace",), "Identifies the snapshot current at graph construction."),
+    ("preceded_by", ("review", "gate_event"), ("review", "gate_event"), "Orders retained decisions within one subject or session."),
+    ("invalidated_by", ("review", "gate_receipt", "gate_event", "ci_receipt"), ("workspace_snapshot",), "Records that current workspace state makes prior evidence stale."),
 )
 
 
@@ -224,6 +242,15 @@ class _GraphBuilder:
             "source_document_sha256": source_sha256,
         }
 
+    def set_status(self, identifier: str, status: str) -> None:
+        try:
+            self.nodes[identifier]["status"] = status
+        except KeyError as exc:
+            raise OntologyError(
+                "ontology_node_missing",
+                "ontology status target is missing",
+            ) from exc
+
 
 def _add_agent(builder: _GraphBuilder, agent: object) -> str | None:
     if not isinstance(agent, str) or not agent:
@@ -257,13 +284,27 @@ def _add_snapshot(
     return identifier
 
 
+def _snapshot_stale(
+    value: object,
+    current_snapshot: WorkspaceSnapshot | None,
+) -> bool:
+    if current_snapshot is None or not current_snapshot.complete or current_snapshot.sha256 is None:
+        return False
+    if not isinstance(value, Mapping):
+        return False
+    previous = value.get("sha256")
+    return isinstance(previous, str) and previous != current_snapshot.sha256
+
+
 def _add_review(
     builder: _GraphBuilder,
     review: Mapping[str, Any],
     *,
     goal_id: str,
     goal_node: str,
-) -> tuple[str, str]:
+    current_snapshot: WorkspaceSnapshot | None = None,
+    is_latest: bool = False,
+) -> tuple[str, str, bool]:
     review_id_value = review.get("review_id") or review.get("receipt_sha256")
     review_id = _stable_identifier("review", str(review_id_value))
     source_sha256 = builder.source(
@@ -272,10 +313,14 @@ def _add_review(
         declared_sha256=str(review.get("receipt_sha256") or "") or None,
         integrity="verified" if review.get("review_id") else "embedded_reference",
     )
+    workspace = review.get("workspace")
+    after_snapshot = workspace.get("after") if isinstance(workspace, Mapping) else None
+    stale = _snapshot_stale(after_snapshot, current_snapshot)
+    original_verdict = str(review.get("verdict", "unknown"))
     builder.node(
         review_id,
         "review",
-        status=str(review.get("verdict", "unknown")),
+        status="stale" if stale else original_verdict,
         created_at=str(review.get("created_at")) if review.get("created_at") else None,
         content=str(review.get("summary", "")) or None,
         properties={
@@ -284,6 +329,10 @@ def _add_review(
             "receipt_sha256": review.get("receipt_sha256"),
             "reason_codes": list(review.get("reason_codes", [])),
             "semantic_verdict_is_ground_truth": False,
+            "original_verdict": original_verdict,
+            "is_latest": is_latest,
+            "stale": stale,
+            "stale_reason": "workspace_snapshot_changed" if stale else None,
         },
     )
     builder.edge(review_id, "reviews", goal_node, source_sha256=source_sha256)
@@ -291,13 +340,72 @@ def _add_review(
     reviewer_agent = _add_agent(builder, reviewer.get("agent") if isinstance(reviewer, Mapping) else None)
     if reviewer_agent:
         builder.edge(review_id, "performed_by", reviewer_agent, source_sha256=source_sha256)
-    workspace = review.get("workspace")
     if isinstance(workspace, Mapping):
         for boundary in ("before", "after"):
             snapshot = _add_snapshot(builder, workspace.get(boundary), source_sha256=source_sha256)
             if snapshot:
                 builder.edge(review_id, "bound_to", snapshot, source_sha256=source_sha256)
-    return review_id, source_sha256
+    if stale and current_snapshot is not None and current_snapshot.sha256 is not None:
+        current_node = _stable_identifier("snapshot", current_snapshot.sha256)
+        builder.edge(
+            review_id,
+            "invalidated_by",
+            current_node,
+            source_sha256=source_sha256,
+        )
+    return review_id, source_sha256, stale
+
+
+def _add_review_criteria(
+    builder: _GraphBuilder,
+    review: Mapping[str, Any],
+    *,
+    goal_id: str,
+    review_node: str,
+    review_source: str,
+    stale: bool,
+    update_current_status: bool,
+) -> None:
+    review_criteria = review.get("criteria")
+    if not isinstance(review_criteria, list):
+        return
+    for criterion in review_criteria:
+        if not isinstance(criterion, Mapping):
+            continue
+        local_id = str(criterion.get("id", "unknown"))
+        criterion_node = _stable_identifier("criterion", f"{goal_id}.{local_id}")
+        verdict = str(criterion.get("verdict", "unknown"))
+        status = "stale" if stale and verdict == "pass" else verdict
+        builder.node(
+            criterion_node,
+            "criterion",
+            status=status,
+        )
+        if update_current_status:
+            builder.set_status(criterion_node, status)
+        builder.edge(review_node, "assesses", criterion_node, source_sha256=review_source)
+        evidence = criterion.get("evidence")
+        if not isinstance(evidence, list):
+            continue
+        for index, item in enumerate(evidence, start=1):
+            text = str(item)
+            evidence_node = _identifier(
+                "evidence",
+                f"{review_source}\0{local_id}\0{index}\0{text}",
+            )
+            builder.node(
+                evidence_node,
+                "evidence_anchor",
+                status="asserted",
+                content=text,
+                properties={"kind": "workspace_reference", "ordinal": index},
+            )
+            builder.edge(
+                criterion_node,
+                "supported_by",
+                evidence_node,
+                source_sha256=review_source,
+            )
 
 
 def _add_goal_state(
@@ -308,6 +416,7 @@ def _add_goal_state(
     status: str,
     *,
     state_root: str | Path | None,
+    current_snapshot: WorkspaceSnapshot | None,
 ) -> None:
     goal = load_goal(workspace, goal_id, state_root=state_root)
     source_sha256 = builder.source(
@@ -349,48 +458,52 @@ def _add_goal_state(
                 properties={"local_id": local_id, "goal_id": goal_id},
             )
             builder.edge(goal_node, "contains", criterion_node, source_sha256=source_sha256)
-    review = load_latest_review(workspace, goal_id, state_root=state_root)
-    if review is None:
+    latest_review = load_latest_review(workspace, goal_id, state_root=state_root)
+    reviews = discover_goal_reviews(workspace, goal_id, state_root=state_root)
+    if latest_review is None:
         return
-    review_node, review_source = _add_review(
-        builder,
-        review,
-        goal_id=goal_id,
-        goal_node=goal_node,
-    )
-    review_criteria = review.get("criteria")
-    if isinstance(review_criteria, list):
-        for criterion in review_criteria:
-            if not isinstance(criterion, Mapping):
-                continue
-            local_id = str(criterion.get("id", "unknown"))
-            criterion_node = _stable_identifier("criterion", f"{goal_id}.{local_id}")
-            builder.node(
-                criterion_node,
-                "criterion",
-                status=str(criterion.get("verdict", "unknown")),
+    latest_review_id = str(latest_review.get("review_id"))
+    previous_review_node: str | None = None
+    latest_stale = False
+    for review in reviews or (latest_review,):
+        is_latest = str(review.get("review_id")) == latest_review_id
+        review_node, review_source, stale = _add_review(
+            builder,
+            review,
+            goal_id=goal_id,
+            goal_node=goal_node,
+            current_snapshot=current_snapshot,
+            is_latest=is_latest,
+        )
+        _add_review_criteria(
+            builder,
+            review,
+            goal_id=goal_id,
+            review_node=review_node,
+            review_source=review_source,
+            stale=stale,
+            update_current_status=is_latest,
+        )
+        if previous_review_node is not None:
+            builder.edge(
+                review_node,
+                "preceded_by",
+                previous_review_node,
+                source_sha256=review_source,
             )
-            builder.edge(review_node, "assesses", criterion_node, source_sha256=review_source)
-            evidence = criterion.get("evidence")
-            if not isinstance(evidence, list):
-                continue
-            for index, item in enumerate(evidence, start=1):
-                text = str(item)
-                evidence_node = _identifier("evidence", f"{review_source}\0{local_id}\0{index}\0{text}")
-                builder.node(
-                    evidence_node,
-                    "evidence_anchor",
-                    status="asserted",
-                    content=text,
-                    properties={"kind": "workspace_reference", "ordinal": index},
-                )
-                builder.edge(criterion_node, "supported_by", evidence_node, source_sha256=review_source)
+        previous_review_node = review_node
+        if is_latest:
+            latest_stale = stale
+    if latest_stale and latest_review.get("verdict") == "pass":
+        builder.set_status(goal_node, "stale")
 
 
 def _add_session_audit(
     builder: _GraphBuilder,
     audit: Mapping[str, Any],
     workspace_node: str,
+    *,
+    current_snapshot: WorkspaceSnapshot | None,
 ) -> None:
     audit_id_value = str(audit.get("audit_id"))
     audit_node = _stable_identifier("audit", audit_id_value)
@@ -402,15 +515,25 @@ def _add_session_audit(
     )
     ledger = audit.get("ledger")
     objective = str(ledger.get("objective", "")) if isinstance(ledger, Mapping) else ""
+    review = audit.get("review")
+    review_workspace = review.get("workspace") if isinstance(review, Mapping) else None
+    review_after = (
+        review_workspace.get("after") if isinstance(review_workspace, Mapping) else None
+    )
+    audit_stale = (
+        str(audit.get("verdict")) == "pass"
+        and _snapshot_stale(review_after, current_snapshot)
+    )
     builder.node(
         audit_node,
         "session_audit",
-        status=str(audit.get("verdict", "unknown")),
+        status="stale" if audit_stale else str(audit.get("verdict", "unknown")),
         created_at=str(audit.get("created_at")) if audit.get("created_at") else None,
         content=objective or None,
         properties={
             "audit_sha256": audit.get("audit_sha256"),
             "reason_codes": list(audit.get("reason_codes", [])),
+            "stale": audit_stale,
         },
     )
     builder.edge(audit_node, "scoped_to", workspace_node, source_sha256=source_sha256)
@@ -454,13 +577,16 @@ def _add_session_audit(
     goal = audit.get("goal")
     goal_id_value = str(goal.get("goal_id")) if isinstance(goal, Mapping) else audit_id_value
     goal_node = _stable_identifier("goal", goal_id_value)
+    goal_status = {"pass": "verified", "fail": "failed", "indeterminate": "needs_review"}.get(
+        str(audit.get("verdict")),
+        "pending",
+    )
+    if audit_stale:
+        goal_status = "stale"
     builder.node(
         goal_node,
         "goal",
-        status={"pass": "verified", "fail": "failed", "indeterminate": "needs_review"}.get(
-            str(audit.get("verdict")),
-            "pending",
-        ),
+        status=goal_status,
         properties={"goal_sha256": goal.get("goal_sha256") if isinstance(goal, Mapping) else None},
     )
     builder.edge(goal_node, "scoped_to", workspace_node, source_sha256=source_sha256)
@@ -473,16 +599,20 @@ def _add_session_audit(
             local_id = str(requirement.get("id", "unknown"))
             requirement_node = _stable_identifier("requirement", f"{audit_id_value}.{local_id}")
             requirement_nodes[local_id] = requirement_node
+            requirement_status = _requirement_status(requirement)
+            if audit_stale and requirement_status == "verified":
+                requirement_status = "stale"
             builder.node(
                 requirement_node,
                 "requirement",
-                status=_requirement_status(requirement),
+                status=requirement_status,
                 content=str(requirement.get("text", "")) or None,
                 properties={
                     "local_id": local_id,
                     "lifecycle_status": requirement.get("status"),
                     "confidence": requirement.get("confidence"),
                     "acceptance_criteria_count": len(requirement.get("acceptance_criteria", [])),
+                    "stale": requirement_status == "stale",
                 },
             )
             builder.edge(audit_node, "contains", requirement_node, source_sha256=source_sha256)
@@ -529,13 +659,14 @@ def _add_session_audit(
                     status="proposed",
                     confidence=_CONFIDENCE.get(str(requirement.get("confidence")), 0.4),
                 )
-    review = audit.get("review")
     if isinstance(review, Mapping):
-        review_node, review_source = _add_review(
+        review_node, review_source, _review_stale = _add_review(
             builder,
             review,
             goal_id=goal_id_value,
             goal_node=goal_node,
+            current_snapshot=current_snapshot,
+            is_latest=True,
         )
         builder.edge(audit_node, "resulted_in", review_node, source_sha256=source_sha256)
         builder.edge(review_node, "reviews", audit_node, source_sha256=review_source)
@@ -557,6 +688,8 @@ def _add_gate_receipt(
     builder: _GraphBuilder,
     receipt: Mapping[str, Any],
     workspace_node: str,
+    *,
+    current_snapshot: WorkspaceSnapshot | None,
 ) -> None:
     session_id = receipt.get("session_sha256")
     record_id = (
@@ -571,28 +704,164 @@ def _add_gate_receipt(
         integrity="verified",
     )
     receipt_node = _stable_identifier("gate", source_sha256)
+    evidence = receipt.get("evidence")
+    workspace_state = evidence.get("workspace_state") if isinstance(evidence, Mapping) else None
+    stale = _snapshot_stale(workspace_state, current_snapshot)
+    original_verdict = str(receipt.get("verdict", "unknown"))
     builder.node(
         receipt_node,
         "gate_receipt",
-        status=str(receipt.get("verdict", "unknown")),
+        status="stale" if stale else original_verdict,
         created_at=str(receipt.get("created_at")) if receipt.get("created_at") else None,
         properties={
             "reason_codes": list(receipt.get("reason_codes", [])),
             "missing_check_ids": list(receipt.get("missing_check_ids", [])),
+            "successful_check_ids": (
+                list(evidence.get("successful_check_ids", []))
+                if isinstance(evidence, Mapping)
+                else []
+            ),
             "policy_sha256": receipt.get("policy_sha256"),
             "evidence_cycle_sha256": receipt.get("evidence_cycle_sha256"),
             "retry_count": receipt.get("retry_count"),
+            "original_verdict": original_verdict,
+            "stale": stale,
         },
     )
     builder.edge(receipt_node, "scoped_to", workspace_node, source_sha256=source_sha256)
     agent_node = _add_agent(builder, receipt.get("agent"))
     if agent_node:
         builder.edge(receipt_node, "performed_by", agent_node, source_sha256=source_sha256)
-    evidence = receipt.get("evidence")
-    workspace_state = evidence.get("workspace_state") if isinstance(evidence, Mapping) else None
     snapshot = _add_snapshot(builder, workspace_state, source_sha256=source_sha256)
     if snapshot:
         builder.edge(receipt_node, "bound_to", snapshot, source_sha256=source_sha256)
+    if stale and current_snapshot is not None and current_snapshot.sha256 is not None:
+        builder.edge(
+            receipt_node,
+            "invalidated_by",
+            _stable_identifier("snapshot", current_snapshot.sha256),
+            source_sha256=source_sha256,
+        )
+
+
+def _add_gate_history(
+    builder: _GraphBuilder,
+    workspace: Path,
+    workspace_node: str,
+    *,
+    state_root: str | Path | None,
+    current_snapshot: WorkspaceSnapshot | None,
+) -> None:
+    for ledger_path in discover_evidence_ledgers(workspace, root=state_root, maximum=1000):
+        events, _ledger_sha256 = load_evidence_ledger(ledger_path)
+        previous_gate_node: str | None = None
+        for event in events:
+            if event.get("event_type") != "gate_decision":
+                continue
+            data = event.get("data")
+            if not isinstance(data, Mapping):
+                continue
+            entry_sha256 = str(event.get("entry_sha256"))
+            source_sha256 = builder.source(
+                event,
+                record_id=entry_sha256,
+                declared_sha256=entry_sha256,
+                integrity="verified",
+            )
+            gate_node = _stable_identifier("gate-event", entry_sha256)
+            snapshot_sha256 = data.get("workspace_state_sha256")
+            stale = (
+                isinstance(snapshot_sha256, str)
+                and current_snapshot is not None
+                and current_snapshot.complete
+                and current_snapshot.sha256 is not None
+                and snapshot_sha256 != current_snapshot.sha256
+            )
+            original_verdict = str(data.get("verdict", "unknown"))
+            builder.node(
+                gate_node,
+                "gate_event",
+                status="stale" if stale else original_verdict,
+                created_at=str(event.get("recorded_at")) if event.get("recorded_at") else None,
+                properties={
+                    "sequence": event.get("sequence"),
+                    "session_sha256": event.get("session_sha256"),
+                    "policy_sha256": data.get("policy_sha256"),
+                    "evidence_cycle_sha256": data.get("cycle_sha256"),
+                    "missing_check_ids": list(data.get("missing_check_ids", [])),
+                    "reason_codes": list(data.get("reason_codes", [])),
+                    "original_verdict": original_verdict,
+                    "stale": stale,
+                },
+            )
+            builder.edge(gate_node, "scoped_to", workspace_node, source_sha256=source_sha256)
+            agent_node = _add_agent(builder, event.get("agent"))
+            if agent_node:
+                builder.edge(gate_node, "performed_by", agent_node, source_sha256=source_sha256)
+            if isinstance(snapshot_sha256, str):
+                snapshot_node = _stable_identifier("snapshot", snapshot_sha256)
+                builder.node(
+                    snapshot_node,
+                    "workspace_snapshot",
+                    status="historical",
+                    properties={"sha256": snapshot_sha256, "complete": None},
+                )
+                builder.edge(gate_node, "bound_to", snapshot_node, source_sha256=source_sha256)
+            if previous_gate_node is not None:
+                builder.edge(
+                    gate_node,
+                    "preceded_by",
+                    previous_gate_node,
+                    source_sha256=source_sha256,
+                )
+            previous_gate_node = gate_node
+            if stale and current_snapshot is not None and current_snapshot.sha256 is not None:
+                builder.edge(
+                    gate_node,
+                    "invalidated_by",
+                    _stable_identifier("snapshot", current_snapshot.sha256),
+                    source_sha256=source_sha256,
+                )
+
+
+def _add_ci_receipt(
+    builder: _GraphBuilder,
+    receipt: Mapping[str, Any],
+    workspace_node: str,
+    *,
+    current_head: str | None,
+    current_snapshot: WorkspaceSnapshot | None,
+) -> None:
+    receipt_sha256 = str(receipt.get("receipt_sha256"))
+    source_sha256 = builder.source(
+        receipt,
+        record_id=receipt_sha256,
+        declared_sha256=receipt_sha256,
+        integrity="verified",
+    )
+    stale = current_head is not None and receipt.get("commit_sha") != current_head
+    receipt_node = _stable_identifier("ci", receipt_sha256)
+    builder.node(
+        receipt_node,
+        "ci_receipt",
+        status="stale" if stale else "verified",
+        created_at=str(receipt.get("verified_at")) if receipt.get("verified_at") else None,
+        properties={
+            "provider": receipt.get("provider"),
+            "verification_kind": receipt.get("verification_kind"),
+            "successful_check_ids": list(receipt.get("successful_check_ids", [])),
+            "expires_at": receipt.get("expires_at"),
+            "stale": stale,
+        },
+    )
+    builder.edge(receipt_node, "scoped_to", workspace_node, source_sha256=source_sha256)
+    if stale and current_snapshot is not None and current_snapshot.sha256 is not None:
+        builder.edge(
+            receipt_node,
+            "invalidated_by",
+            _stable_identifier("snapshot", current_snapshot.sha256),
+            source_sha256=source_sha256,
+        )
 
 
 def build_forensics_ontology(
@@ -620,6 +889,7 @@ def build_forensics_ontology(
     builder = _GraphBuilder(include_content=include_content, show_paths=show_paths)
     workspace_nodes: dict[str, str] = {}
     unverified_gate_receipts_omitted = 0
+    staleness_evaluated_workspaces = 0
     for root in roots:
         locator = workspace_locator_sha256(root)
         workspace_node = _stable_identifier("workspace", locator)
@@ -635,6 +905,44 @@ def build_forensics_ontology(
             label=root.name if show_paths else None,
             properties=properties,
         )
+        try:
+            current_snapshot = workspace_snapshot(
+                root,
+                command_timeout_seconds=180,
+                allow_filesystem=True,
+            )
+        except ValueError:
+            current_snapshot = None
+        if (
+            current_snapshot is not None
+            and current_snapshot.complete
+            and current_snapshot.sha256 is not None
+        ):
+            staleness_evaluated_workspaces += 1
+            current_document = {
+                "schema": "sessionsleuth.workspace-snapshot.v1",
+                "workspace_locator_sha256": locator,
+                "snapshot": current_snapshot.to_dict(),
+            }
+            current_source = builder.source(
+                current_document,
+                record_id=f"current:{locator}",
+                declared_sha256=None,
+                integrity="schema_checked",
+            )
+            current_node = _add_snapshot(
+                builder,
+                current_snapshot.to_dict(),
+                source_sha256=current_source,
+            )
+            if current_node:
+                builder.set_status(current_node, "current")
+                builder.edge(
+                    current_node,
+                    "current_for",
+                    workspace_node,
+                    source_sha256=current_source,
+                )
         inbox = delegation_inbox(root, state_root=state_root)
         items = inbox.get("items")
         if isinstance(items, list):
@@ -647,15 +955,41 @@ def build_forensics_ontology(
                         str(item["goal_id"]),
                         str(item.get("status", "pending")),
                         state_root=state_root,
+                        current_snapshot=current_snapshot,
                     )
         for audit in discover_session_audits(root, state_root=state_root):
-            _add_session_audit(builder, audit, workspace_node)
-        receipt = latest_receipt(root, root=state_root)
-        if isinstance(receipt, Mapping):
+            _add_session_audit(
+                builder,
+                audit,
+                workspace_node,
+                current_snapshot=current_snapshot,
+            )
+        for receipt in discover_gate_receipts(root, root=state_root):
             if gate_receipt_integrity(receipt) == "verified":
-                _add_gate_receipt(builder, receipt, workspace_node)
+                _add_gate_receipt(
+                    builder,
+                    receipt,
+                    workspace_node,
+                    current_snapshot=current_snapshot,
+                )
             else:
                 unverified_gate_receipts_omitted += 1
+        _add_gate_history(
+            builder,
+            root,
+            workspace_node,
+            state_root=state_root,
+            current_snapshot=current_snapshot,
+        )
+        current_head = git_head(root)
+        for ci_receipt in discover_ci_receipts(root, state_root=state_root):
+            _add_ci_receipt(
+                builder,
+                ci_receipt,
+                workspace_node,
+                current_head=current_head,
+                current_snapshot=current_snapshot,
+            )
     for audit_path in audit_paths:
         audit = load_session_audit(audit_path)
         locator = str(audit.get("workspace_locator_sha256"))
@@ -665,7 +999,25 @@ def build_forensics_ontology(
                 "unscoped_session_audit",
                 "an explicit session audit is not bound to a selected workspace",
             )
-        _add_session_audit(builder, audit, selected_workspace_node)
+        selected_root = next(
+            root
+            for root in roots
+            if workspace_locator_sha256(root) == locator
+        )
+        try:
+            selected_snapshot = workspace_snapshot(
+                selected_root,
+                command_timeout_seconds=180,
+                allow_filesystem=True,
+            )
+        except ValueError:
+            selected_snapshot = None
+        _add_session_audit(
+            builder,
+            audit,
+            selected_workspace_node,
+            current_snapshot=selected_snapshot,
+        )
     nodes = sorted(builder.nodes.values(), key=lambda item: str(item["id"]))
     edges = sorted(builder.edges.values(), key=lambda item: str(item["id"]))
     sources = sorted(builder.sources.values(), key=lambda item: str(item["content_sha256"]))
@@ -677,9 +1029,10 @@ def build_forensics_ontology(
             "workspace_count": len(roots),
             "content_disclosure": include_content,
             "path_disclosure": show_paths,
-            "historical_completeness": "all-session-audits-and-latest-goal-review-gate-state",
+            "historical_completeness": "all-retained-session-audits-reviews-gate-events-and-receipts",
             "semantic_verdict_is_ground_truth": False,
             "unverified_gate_receipts_omitted": unverified_gate_receipts_omitted,
+            "staleness_evaluated_workspaces": staleness_evaluated_workspaces,
         },
         "vocabulary": {
             "namespace": "urn:sessionsleuth:ontology:v1:",
@@ -709,24 +1062,22 @@ def build_forensics_ontology(
                 for node in nodes
                 if node["type"] == "requirement" and node["status"] in _OPEN_REQUIREMENT_STATUSES
             ),
+            "stale_nodes": sum(1 for node in nodes if node["status"] == "stale"),
+            "historical_reviews": sum(
+                1 for node in nodes if node["type"] == "review"
+            ),
+            "historical_gate_events": sum(
+                1 for node in nodes if node["type"] == "gate_event"
+            ),
         },
     }
     graph["graph_sha256"] = _graph_digest(graph)
     return graph
 
 
-def load_forensics_ontology(path: str | Path) -> dict[str, Any]:
-    candidate = Path(path).expanduser()
-    try:
-        metadata = candidate.lstat()
-    except OSError as exc:
-        raise OntologyError("ontology_not_found", "ontology graph was not found") from exc
-    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
-        raise OntologyError("unsafe_ontology", "ontology graph must be a regular file")
-    try:
-        value = read_bounded_json(candidate, maximum=MAX_ONTOLOGY_BYTES)
-    except ValueError as exc:
-        raise OntologyError("invalid_ontology", "ontology graph could not be read safely") from exc
+def validate_forensics_ontology(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate an in-memory ontology graph and its canonical digest."""
+
     if value.get("schema") != ONTOLOGY_SCHEMA:
         raise OntologyError("invalid_ontology", "ontology graph schema is unsupported")
     if value.get("graph_sha256") != _graph_digest(value):
@@ -743,6 +1094,21 @@ def load_forensics_ontology(path: str | Path) -> dict[str, Any]:
     return dict(value)
 
 
+def load_forensics_ontology(path: str | Path) -> dict[str, Any]:
+    candidate = Path(path).expanduser()
+    try:
+        metadata = candidate.lstat()
+    except OSError as exc:
+        raise OntologyError("ontology_not_found", "ontology graph was not found") from exc
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        raise OntologyError("unsafe_ontology", "ontology graph must be a regular file")
+    try:
+        value = read_bounded_json(candidate, maximum=MAX_ONTOLOGY_BYTES)
+    except ValueError as exc:
+        raise OntologyError("invalid_ontology", "ontology graph could not be read safely") from exc
+    return validate_forensics_ontology(value)
+
+
 def query_forensics_ontology(
     graph: Mapping[str, Any],
     *,
@@ -751,6 +1117,9 @@ def query_forensics_ontology(
     predicates: Sequence[str] = (),
     related_to: str | None = None,
     open_requirements: bool = False,
+    stale_only: bool = False,
+    since: str | None = None,
+    reverification_plan: bool = False,
 ) -> dict[str, Any]:
     nodes_value = graph.get("nodes")
     edges_value = graph.get("edges")
@@ -762,12 +1131,53 @@ def query_forensics_ontology(
         if isinstance(node, Mapping) and isinstance(node.get("id"), str)
     }
     edges = [dict(edge) for edge in edges_value if isinstance(edge, Mapping)]
+    superseded_evidence_ids = {
+        str(edge.get("object"))
+        for edge in edges
+        if edge.get("predicate") == "preceded_by"
+        and isinstance(edge.get("object"), str)
+    }
+    actionable_stale_ids = {
+        identifier
+        for identifier, node in nodes.items()
+        if node.get("status") == "stale"
+        and identifier not in superseded_evidence_ids
+    }
     type_filter = set(node_types)
     status_filter = set(statuses)
     predicate_filter = set(predicates)
-    filters_active = bool(type_filter or status_filter or predicate_filter or related_to or open_requirements)
+    since_time: datetime | None = None
+    if since is not None:
+        try:
+            since_time = datetime.fromisoformat(since.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise OntologyError(
+                "invalid_ontology_time",
+                "ontology --since must be an ISO-8601 timestamp",
+            ) from exc
+        if since_time.tzinfo is None:
+            since_time = since_time.replace(tzinfo=timezone.utc)
+    filters_active = bool(
+        type_filter
+        or status_filter
+        or predicate_filter
+        or related_to
+        or open_requirements
+        or stale_only
+        or since_time
+        or reverification_plan
+    )
+    node_filters_active = bool(
+        type_filter
+        or status_filter
+        or related_to
+        or open_requirements
+        or stale_only
+        or since_time
+        or reverification_plan
+    )
     selected: set[str] = set(nodes) if not filters_active else set()
-    if type_filter or status_filter or open_requirements:
+    if type_filter or status_filter or open_requirements or stale_only or since_time or reverification_plan:
         for identifier, node in nodes.items():
             if type_filter and node.get("type") not in type_filter:
                 continue
@@ -777,6 +1187,22 @@ def query_forensics_ontology(
                 node.get("type") == "requirement" and node.get("status") in _OPEN_REQUIREMENT_STATUSES
             ):
                 continue
+            if stale_only and node.get("status") != "stale":
+                continue
+            if reverification_plan and identifier not in actionable_stale_ids:
+                continue
+            if since_time is not None:
+                created_at = node.get("created_at")
+                if not isinstance(created_at, str):
+                    continue
+                try:
+                    created_time = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                if created_time.tzinfo is None:
+                    created_time = created_time.replace(tzinfo=timezone.utc)
+                if created_time < since_time:
+                    continue
             selected.add(identifier)
     if related_to:
         if related_to not in nodes:
@@ -788,7 +1214,9 @@ def query_forensics_ontology(
         object_ = str(edge.get("object"))
         predicate_match = not predicate_filter or edge.get("predicate") in predicate_filter
         relation_match = related_to is None or related_to in {subject, object_}
-        node_match = not selected or subject in selected or object_ in selected
+        node_match = (
+            not node_filters_active or subject in selected or object_ in selected
+        )
         if predicate_match and relation_match and node_match:
             selected_edges.append(edge)
             selected.update((subject, object_))
@@ -803,16 +1231,55 @@ def query_forensics_ontology(
         "predicates": sorted(predicate_filter),
         "related_to": related_to,
         "open_requirements": open_requirements,
+        "stale_only": stale_only,
+        "since": since,
+        "reverification_plan": reverification_plan,
     }
-    return {
+    result: dict[str, Any] = {
         "schema": QUERY_SCHEMA,
         "generated_at": _utc_now(),
         "source_graph_sha256": graph.get("graph_sha256"),
         "query": query,
         "nodes": selected_nodes,
         "edges": selected_edges,
-        "counts": {"nodes": len(selected_nodes), "edges": len(selected_edges)},
+        "counts": {
+            "nodes": len(selected_nodes),
+            "edges": len(selected_edges),
+            "stale_nodes": sum(1 for node in selected_nodes if node.get("status") == "stale"),
+        },
     }
+    if reverification_plan:
+        stale_nodes = [
+            node
+            for node in selected_nodes
+            if str(node.get("id")) in actionable_stale_ids
+        ]
+        check_ids: set[str] = set()
+        for node in stale_nodes:
+            properties = node.get("properties")
+            if not isinstance(properties, Mapping):
+                continue
+            for field in ("successful_check_ids", "missing_check_ids"):
+                values = properties.get(field)
+                if isinstance(values, list):
+                    check_ids.update(str(value) for value in values)
+        result["reverification"] = {
+            "required": bool(stale_nodes),
+            "requirement_ids": sorted(
+                str(node["id"]) for node in stale_nodes if node.get("type") == "requirement"
+            ),
+            "review_ids": sorted(
+                str(node["id"]) for node in stale_nodes if node.get("type") == "review"
+            ),
+            "gate_evidence_ids": sorted(
+                str(node["id"])
+                for node in stale_nodes
+                if node.get("type") in {"gate_receipt", "gate_event", "ci_receipt"}
+            ),
+            "check_ids": sorted(check_ids),
+            "reason_codes": ["workspace_snapshot_changed"] if stale_nodes else [],
+        }
+    return result
 
 
 def render_ontology_text(value: Mapping[str, Any]) -> str:
@@ -824,6 +1291,7 @@ def render_ontology_text(value: Mapping[str, Any]) -> str:
         f"Nodes: {counts.get('nodes', 0)}",
         f"Edges: {counts.get('edges', 0)}",
         f"Open requirements: {counts.get('open_requirements', 0)}",
+        f"Stale nodes: {counts.get('stale_nodes', 0)}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -835,6 +1303,7 @@ def render_ontology_query_text(value: Mapping[str, Any]) -> str:
         "SessionSleuth ontology query",
         f"Source graph: {value.get('source_graph_sha256')}",
         f"Nodes: {counts.get('nodes', 0)} | Edges: {counts.get('edges', 0)}",
+        f"Stale nodes: {counts.get('stale_nodes', 0)}",
     ]
     nodes = value.get("nodes")
     if isinstance(nodes, list):
