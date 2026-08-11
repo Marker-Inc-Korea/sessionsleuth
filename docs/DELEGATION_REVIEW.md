@@ -178,10 +178,21 @@ A valid non-pass review exits with status 1. Contract, process, authentication,
 or state errors exit with status 2. This makes the command usable in scripts
 without treating reviewer availability as a semantic failure.
 
-SessionSleuth does not yet resume the implementation agent automatically.
-Automatic repair requires a bounded retry policy, explicit write approval, and
-protection against a reviewer/worker loop. Until those controls are qualified,
-recommended actions remain visible in the inbox for the user or calling agent.
+Standalone `sessionsleuth review` does not resume or grant write access to the
+implementation agent. Recommended actions remain visible in the inbox for the
+user or calling orchestrator.
+
+The separately installed native completion gate can return failed criteria to
+the already-running working agent through its Stop-hook continuation mechanism.
+That path inherits the agent's existing permissions, never grants new write
+authority, excludes its own feedback from requirement recovery, limits retries,
+and ends as `NEEDS_REVIEW`. It is not a general-purpose process launcher and
+does not reopen a completed standalone review.
+
+Use `--reviewer consensus` when both Codex and Claude Code must review the same
+criteria. Both run in separate fresh read-only contexts. A criterion retains a
+verdict only when they agree; disagreement becomes `indeterminate` and records
+`reviewer_disagreement`.
 
 ## Confidence Labels
 

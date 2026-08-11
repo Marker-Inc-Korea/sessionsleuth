@@ -35,17 +35,17 @@ provider-backed review call on a state that already fails deterministic checks.
 
 ## Run A One-Off Audit
 
-For the current Codex session:
+For the normal current or recent workspace session:
 
 ```bash
-sessionsleuth audit-session --current \
+sessionsleuth verify-current \
   --workspace /absolute/path/to/workspace
 ```
 
 For an earlier Codex session or a Claude Code session, pass the exact artifact path:
 
 ```bash
-sessionsleuth audit-session /absolute/path/to/session.jsonl \
+sessionsleuth verify-current --source /absolute/path/to/session.jsonl \
   --workspace /absolute/path/to/workspace
 ```
 
@@ -68,8 +68,12 @@ Start with advisory mode so the team can measure false blocks and provider cost:
 
 ```bash
 sessionsleuth setup --agent auto --scope project \
-  --mode advisory --session-audit advisory
+  --mode advisory --session-audit advisory --session-max-retries 2
 ```
+
+Use `--session-reviewer consensus` only for high-risk work where both providers are
+available and the user accepts a third provider-backed call. Reviewer disagreement is
+an exception for human follow-up, never an automatic pass.
 
 Move both gate modes to `enforce` only after the project checks and session matching
 have been qualified. In enforce mode, the Stop hook performs this sequence:

@@ -13,10 +13,10 @@ read-only agent verifies active requirements against the workspace.
 
 1. Resolve the target workspace independently from session storage. It may be Git or a
    bounded plain directory.
-2. Prefer session artifact paths supplied by the user.
-3. For the current Codex session, use `audit-session --current`; the CLI exact-matches
-   `CODEX_THREAD_ID` to one JSONL under `${CODEX_HOME:-$HOME/.codex}/sessions`.
-4. For Claude Code or an earlier session, use an exact user-supplied artifact. If several
+2. Prefer session artifact paths supplied by the user; pass them with `--source`.
+3. Otherwise use `verify-current`. It exact-matches an active Codex thread or selects a
+   recent session only when its recorded cwd matches the target workspace.
+4. For a session started from a broader parent directory, use an exact artifact. If several
    artifacts may belong to the task, present only bounded metadata and ask the user to
    select them.
 5. Never infer ownership from the globally newest artifact on a shared account. Never
@@ -37,18 +37,25 @@ sessionsleuth --version
 sessionsleuth doctor
 ```
 
-Run one bounded audit, passing paths as separate shell arguments rather than building an
-`eval` string:
+Run one bounded audit:
 
 ```bash
-sessionsleuth audit-session --current \
+sessionsleuth verify-current \
   --workspace /absolute/path/to/workspace
+```
+
+When the final user message only asks this Skill to run SessionSleuth, exclude that
+single meta-request so it is not treated as implementation work:
+
+```bash
+sessionsleuth verify-current --workspace /absolute/path/to/workspace \
+  --exclude-last-user-message
 ```
 
 If the user supplied an earlier or Claude Code artifact, pass its exact path:
 
 ```bash
-sessionsleuth audit-session SESSION.jsonl \
+sessionsleuth verify-current --source SESSION.jsonl \
   --workspace /absolute/path/to/workspace
 ```
 
@@ -62,6 +69,10 @@ sessionsleuth audit-session EARLIER.jsonl LATER.jsonl \
 Use `--extractor` or `--reviewer` only when the user requests a provider or automatic
 selection cannot run. Do not install a model, use a local CPU model, or modify the target
 workspace to make the audit pass.
+
+For a high-risk task, use `--reviewer consensus` only when both provider CLIs are installed,
+authenticated, and the user accepts the additional call. Treat disagreement as
+`indeterminate`.
 
 ## Interpret Results
 

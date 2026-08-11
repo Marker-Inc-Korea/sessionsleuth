@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:verify-current:v1",
+  "title": "SessionSleuth verify current v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "selection", "audit"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.verify-current.v1"},
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "source_count", "agent", "excluded_last_user_message"],
+      "properties": {
+        "reason": {"enum": ["explicit", "active-codex-thread", "latest-workspace-session"]},
+        "source_count": {"type": "integer", "minimum": 1, "maximum": 8},
+        "agent": {"enum": ["auto", "claude-code", "codex"]},
+        "excluded_last_user_message": {"type": "boolean"}
+      }
+    },
+    "audit": {"type": "object"}
+  }
+}

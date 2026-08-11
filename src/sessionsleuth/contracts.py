@@ -7,11 +7,17 @@ from importlib import resources
 from typing import Any
 
 _SCHEMA_FILES = {
+    "agent-forensics-ontology": "agent-forensics-ontology-v1.schema.json",
+    "agent-forensics-query": "agent-forensics-query-v1.schema.json",
+    "calibration-report": "calibration-report-v1.schema.json",
+    "calibration-suite": "calibration-suite-v1.schema.json",
     "ci-evidence": "ci-evidence-v1.schema.json",
     "ci-status": "ci-status-v1.schema.json",
     "ci-trust-policy": "ci-trust-policy-v1.schema.json",
     "ci-verification-receipt": "ci-verification-receipt-v1.schema.json",
     "comparison": "comparison-v1.schema.json",
+    "compatibility": "compatibility-v1.schema.json",
+    "dashboard": "dashboard-v1.schema.json",
     "delegation-goal": "delegation-goal-v1.schema.json",
     "delegation-inbox": "delegation-inbox-v1.schema.json",
     "delegation-review": "delegation-review-v1.schema.json",
@@ -23,6 +29,7 @@ _SCHEMA_FILES = {
     "gate-receipt": "gate-receipt-v1.schema.json",
     "report": "report-v1.schema.json",
     "session-audit": "session-audit-v1.schema.json",
+    "verify-current": "verify-current-v1.schema.json",
 }
 
 

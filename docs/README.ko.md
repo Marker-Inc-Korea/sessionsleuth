@@ -68,15 +68,30 @@ sessionsleuth doctor
 sessionsleuth inspect --last --output case-001
 ```
 
-기존 대화 전체의 요청을 다시 입력하지 않고 현재 작업 결과와 대조하려면 로그와
-작업폴더를 각각 지정합니다. 여러 로그라면 이전 세션부터 최신 세션 순서로
+기존 대화 전체의 요청을 다시 입력하지 않고 현재 작업 결과와 대조하려면 먼저
+작업폴더만 지정합니다. 활성 Codex가 있으면 정확한 thread를, 일반 터미널에서는
+기록된 작업 경로가 일치하는 최근 세션을 선택합니다.
+
+```bash
+sessionsleuth verify-current --workspace /path/to/workspace
+```
+
+일치하는 세션이 없거나 상위 폴더에서 여러 프로젝트를 작업했다면 임의로 추측하지
+않습니다. 정확한 로그를 `--source`로 지정합니다.
+
+```bash
+sessionsleuth verify-current --workspace /path/to/workspace \
+  --source /path/to/codex/rollout-session.jsonl
+```
+
+여러 로그를 직접 제어하려면 이전 세션부터 최신 세션 순서로 `audit-session`에
 나열합니다.
 
 ```bash
 sessionsleuth audit-session --current \
   --workspace /path/to/workspace
 
-# 일반 터미널에서는 정확한 로그 경로를 지정합니다.
+# 저수준 명령에서는 정확한 로그 경로를 지정합니다.
 sessionsleuth audit-session \
   /path/to/codex/rollout-session.jsonl \
   --workspace /path/to/workspace
@@ -86,7 +101,8 @@ sessionsleuth inbox
 `--current`는 활성 Codex가 자식 프로세스로 실행할 때 전달하는
 `CODEX_THREAD_ID`와 파일명을 정확히 대조합니다. 공유 계정의 가장 최신 파일을
 추측하지 않습니다. 별도 터미널이나 Claude Code에서는 정확한 JSONL 경로를
-지정해야 합니다.
+지정해야 합니다. `verify-current`는 일반 터미널에서도 작업 경로가 정확히 일치할
+때만 최근 세션을 선택합니다.
 
 요구사항 해석과 구현 판정은 실제 Codex 또는 Claude Code의 서로 분리된 새
 호출이 수행합니다. Python 규칙은 자연어 정답을 흉내 내지 않고, 인용한 사용자
@@ -118,6 +134,10 @@ non-Git review에는 `git init`이 필요하지 않지만 특정 세션의 변�
 event로 탐지하며, 해당 monitor를 구성할 수 없으면 semantic `PASS`를 유지하지
 않습니다.
 
+Codex와 Claude Code가 모두 설치된 고위험 작업은 `--reviewer consensus`로 두
+검토자의 동의를 요구할 수 있습니다. 기준별 판정이 다르면 통과로 합치지 않고
+`INDETERMINATE`로 남깁니다.
+
 현재 저장소에 advisory 완료 게이트를 설치하려면 다음을 실행합니다.
 
 ```bash
@@ -131,8 +151,12 @@ sessionsleuth status
 
 ```bash
 sessionsleuth setup --agent auto --scope project --mode advisory \
-  --session-audit advisory
+  --session-audit advisory --session-max-retries 2
 ```
+
+두 공급자의 검토를 모두 요구하려면 `--session-reviewer consensus`를 추가합니다.
+일반 모드는 요구사항 복원과 검토에 두 번, 합의 모드는 검토자 하나가 추가되어
+최대 세 번의 provider 호출이 발생할 수 있습니다.
 
 이 모드에서는 사용자 요청이나 서브에이전트 작업, workspace 변경 이후의 감사
 통과 영수증이 없을 때만 새 요구사항 복원기와 별도 read-only reviewer가
@@ -141,6 +165,31 @@ sessionsleuth setup --agent auto --scope project --mode advisory \
 `NEEDS_REVIEW`로 사람에게 넘깁니다. 즉 사람이 모든 서브에이전트를 관리하는
 구조가 아니라, 에이전트가 자동으로 수정할 수 없는 예외만 사람이 확인하는
 구조를 목표로 합니다.
+
+여러 프로젝트의 후속 작업은 경로를 노출하지 않는 통합 현황으로 볼 수 있습니다.
+
+```bash
+sessionsleuth dashboard --workspace ../api --workspace ../web
+```
+
+세션과 프로젝트가 늘어난 뒤에도 요청·증거·판정의 연결을 추적하려면 포렌식
+온톨로지 그래프를 만들 수 있습니다.
+
+```bash
+sessionsleuth ontology build --workspace ../api --workspace ../web \
+  --output agent-forensics.json
+sessionsleuth ontology query agent-forensics.json --open-requirements
+```
+
+기본 그래프에는 요청·요구사항·검토 요약·세션 ID·파일명·작업 경로 원문이
+들어가지 않습니다. `--include-content`와 `--show-paths`를 명시한 경우에만 각각
+공개됩니다. 이는 OWL/RDF 추론 엔진이 아니라 SessionSleuth의 검증된 상태를
+연결하는 버전형 JSON 온톨로지 계약입니다. 자세한 범위는
+[AI Agent Forensics Ontology](ONTOLOGY.md)를 확인하십시오.
+
+실제 작업 정확도는 사람이 독립적으로 검토한 세션 감사 라벨로 측정합니다.
+자동 생성 라벨은 그대로 점수화할 수 없으며, 자세한 계약과 지표는
+[실작업 Calibration](CALIBRATION.md)을 확인하십시오.
 
 저장소에는 두 가지 Codex Skill도 포함합니다. `audit-agent-session`은 이미 끝난
 세션을 한 번 감사할 때 사용하고, `assure-agent-completion`은 일회성 감사와
@@ -219,6 +268,10 @@ extractor, reviewer와 재시도 횟수를 모두 명시하며, 기본값은 `of
 위임 작업 검증과 세션 요구사항 감사는 experimental workflow입니다. 가짜 Codex·Claude 실행파일을
 사용한 adapter, 스키마, 상태 결합, fail-closed 회귀 테스트는 갖추었지만 실제
 개발자 cohort의 false-pass, 재수정률, 시간·비용은 아직 측정해야 합니다.
+
+포렌식 온톨로지도 experimental workflow입니다. 관계마다 출처 문서 해시를
+남기지만, LLM이 복원한 요구사항이나 대체 관계가 의미적으로 정답임을 증명하지는
+않습니다.
 
 리포트는 JSON, Markdown, 단독 실행 HTML로 생성됩니다. 원문 메시지,
 reasoning, tool result 본문은 공개 리포트 계약에 포함하지 않습니다. 다만

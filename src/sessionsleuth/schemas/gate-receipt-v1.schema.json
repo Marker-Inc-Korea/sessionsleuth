@@ -21,6 +21,7 @@
   ],
   "properties": {
     "schema": {"const": "sessionsleuth.gate-receipt.v1"},
+    "receipt_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "created_at": {"type": "string"},
     "agent": {"enum": ["claude-code", "codex"]},
     "workspace_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
@@ -38,6 +39,7 @@
         "mutation_count",
         "validation_count",
         "successful_validation_count",
+        "successful_check_ids",
         "last_mutation_sequence",
         "validation_evidence_sha256",
         "security_observation_codes",
@@ -50,6 +52,11 @@
         "mutation_count": {"type": "integer", "minimum": 0},
         "validation_count": {"type": "integer", "minimum": 0},
         "successful_validation_count": {"type": "integer", "minimum": 0},
+        "successful_check_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 128}
+        },
         "last_mutation_sequence": {"type": ["integer", "null"], "minimum": 1},
         "validation_evidence_sha256": {
           "type": "array",

@@ -10,11 +10,22 @@ import zipfile
 from pathlib import Path
 
 REQUIRED = {
+    "sessionsleuth/ontology.py",
+    "sessionsleuth/calibration.py",
+    "sessionsleuth/compatibility.py",
+    "sessionsleuth/current_workflow.py",
+    "sessionsleuth/dashboard.py",
     "sessionsleuth/py.typed",
+    "sessionsleuth/schemas/calibration-report-v1.schema.json",
+    "sessionsleuth/schemas/agent-forensics-ontology-v1.schema.json",
+    "sessionsleuth/schemas/agent-forensics-query-v1.schema.json",
+    "sessionsleuth/schemas/calibration-suite-v1.schema.json",
     "sessionsleuth/schemas/ci-evidence-v1.schema.json",
     "sessionsleuth/schemas/ci-status-v1.schema.json",
     "sessionsleuth/schemas/ci-trust-policy-v1.schema.json",
     "sessionsleuth/schemas/ci-verification-receipt-v1.schema.json",
+    "sessionsleuth/schemas/compatibility-v1.schema.json",
+    "sessionsleuth/schemas/dashboard-v1.schema.json",
     "sessionsleuth/schemas/delegation-goal-v1.schema.json",
     "sessionsleuth/schemas/delegation-inbox-v1.schema.json",
     "sessionsleuth/schemas/delegation-review-v1.schema.json",
@@ -25,6 +36,7 @@ REQUIRED = {
     "sessionsleuth/schemas/gate-receipt-v1.schema.json",
     "sessionsleuth/schemas/report-v1.schema.json",
     "sessionsleuth/schemas/session-audit-v1.schema.json",
+    "sessionsleuth/schemas/verify-current-v1.schema.json",
 }
 
 

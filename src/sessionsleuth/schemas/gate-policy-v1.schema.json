@@ -36,7 +36,7 @@
           "maximum": 20
         },
         "extractor": {"enum": ["auto", "codex", "claude-code"]},
-        "reviewer": {"enum": ["auto", "codex", "claude-code"]}
+        "reviewer": {"enum": ["auto", "codex", "claude-code", "consensus"]}
       }
     },
     "checks": {

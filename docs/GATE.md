@@ -49,8 +49,22 @@ sessionsleuth setup --agent auto --scope project --mode advisory \
   --session-audit advisory
 ```
 
-`session_audit` is off by default. Enabling it can make two provider-backed
-agent calls when the current requirement or workspace state lacks a fresh pass.
+Select a strict cross-vendor review and an explicit retry bound during initial
+policy creation when the extra provider call is acceptable:
+
+```bash
+sessionsleuth setup --agent auto --scope project --mode advisory \
+  --session-audit advisory --session-reviewer consensus \
+  --session-max-retries 2
+```
+
+`consensus` requires both CLIs to be installed and authenticated. Any criterion
+disagreement becomes `indeterminate`, which blocks in enforce mode and remains
+visible in advisory mode.
+
+`session_audit` is off by default. Enabling it normally makes two provider-backed
+agent calls when the current requirement or workspace state lacks a fresh pass;
+consensus review makes three calls by adding a second workspace reviewer.
 The Stop hook may therefore take several minutes. A failed or indeterminate
 result is returned as continuation feedback to the working agent. Repeated
 failure is bounded and ends as `NEEDS_REVIEW` rather than looping indefinitely.
@@ -241,7 +255,11 @@ append-only and hash chained. The retry count is derived from consecutive gate
 decisions with the same evidence-cycle digest rather than trusted from a
 separate mutable counter. Gate receipts include policy digest, event-chain head,
 evidence-cycle digest, check IDs, mutation and validation counts, state-binding
-quality, Git state digest, and bounded retry count.
+quality, successful check IDs, Git state digest, and bounded retry count.
+Receipts created by v0.10.0
+or later also carry a canonical receipt digest; a present but invalid digest is
+rejected. Older undigested receipts remain readable for status compatibility but
+are not accepted into the agent-forensics ontology as verified evidence.
 
 The Git digest includes `HEAD`, the bounded binary tracked diff, and bounded
 untracked regular-file or symlink content. It therefore

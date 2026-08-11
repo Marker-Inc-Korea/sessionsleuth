@@ -21,7 +21,10 @@ MAX_POLICY_BYTES = 256 * 1024
 _ID_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _MODES = frozenset({"advisory", "enforce"})
 _SESSION_AUDIT_MODES = frozenset({"off", "advisory", "enforce"})
-_SESSION_AUDIT_AGENTS = frozenset({"auto", "codex", "claude-code"})
+_SESSION_AUDIT_EXTRACTORS = frozenset({"auto", "codex", "claude-code"})
+_SESSION_AUDIT_REVIEWERS = frozenset(
+    {"auto", "codex", "claude-code", "consensus"}
+)
 _TOP_LEVEL_KEYS = frozenset(
     {
         "schema",
@@ -69,7 +72,7 @@ class SessionAuditGatePolicy:
     timeout_seconds: int
     max_budget_usd: float
     extractor: Literal["auto", "codex", "claude-code"]
-    reviewer: Literal["auto", "codex", "claude-code"]
+    reviewer: Literal["auto", "codex", "claude-code", "consensus"]
     configured: bool
 
     @property
@@ -171,15 +174,15 @@ def _session_audit_policy(value: Any) -> SessionAuditGatePolicy:
         "claude-code" if extractor == "claude" else extractor
     )
     normalized_reviewer = "claude-code" if reviewer == "claude" else reviewer
-    if normalized_extractor not in _SESSION_AUDIT_AGENTS:
+    if normalized_extractor not in _SESSION_AUDIT_EXTRACTORS:
         raise PolicyError(
             "invalid_policy",
             "session_audit extractor must be auto, codex, or claude-code",
         )
-    if normalized_reviewer not in _SESSION_AUDIT_AGENTS:
+    if normalized_reviewer not in _SESSION_AUDIT_REVIEWERS:
         raise PolicyError(
             "invalid_policy",
-            "session_audit reviewer must be auto, codex, or claude-code",
+            "session_audit reviewer must be auto, codex, claude-code, or consensus",
         )
     return SessionAuditGatePolicy(
         mode=mode,
@@ -190,7 +193,8 @@ def _session_audit_policy(value: Any) -> SessionAuditGatePolicy:
             Literal["auto", "codex", "claude-code"], normalized_extractor
         ),
         reviewer=cast(
-            Literal["auto", "codex", "claude-code"], normalized_reviewer
+            Literal["auto", "codex", "claude-code", "consensus"],
+            normalized_reviewer,
         ),
         configured=True,
     )
@@ -531,6 +535,8 @@ def suggested_policy(
     *,
     mode: str,
     session_audit_mode: str = "off",
+    session_audit_reviewer: str = "auto",
+    session_audit_max_retries: int = 2,
 ) -> GatePolicy:
     root = Path(workspace)
     checks: list[dict[str, Any]] = []
@@ -582,11 +588,11 @@ def suggested_policy(
     if session_audit_mode != "off":
         value["session_audit"] = {
             "mode": session_audit_mode,
-            "max_retries": 2,
+            "max_retries": session_audit_max_retries,
             "timeout_seconds": 300,
             "max_budget_usd": 2.0,
             "extractor": "auto",
-            "reviewer": "auto",
+            "reviewer": session_audit_reviewer,
         }
     return _validate_policy(value, path=root / POLICY_RELATIVE_PATH, source="file")
 
@@ -596,6 +602,8 @@ def write_suggested_policy(
     *,
     mode: str,
     session_audit_mode: str = "off",
+    session_audit_reviewer: str = "auto",
+    session_audit_max_retries: int = 2,
     dry_run: bool = False,
 ) -> tuple[Path, GatePolicy, bool]:
     root = Path(workspace).resolve(strict=True)
@@ -603,6 +611,8 @@ def write_suggested_policy(
         root,
         mode=mode,
         session_audit_mode=session_audit_mode,
+        session_audit_reviewer=session_audit_reviewer,
+        session_audit_max_retries=session_audit_max_retries,
     )
     path = root / POLICY_RELATIVE_PATH
     if path.exists() or path.is_symlink():

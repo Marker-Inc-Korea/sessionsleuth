@@ -433,6 +433,7 @@ def evaluate_gate_events(
     mutation_count = 0
     validation_count = 0
     successful_validation_count = 0
+    successful_check_ids: set[str] = set()
     last_mutation_sequence: int | None = None
     last_observed_snapshot: WorkspaceSnapshot | None = None
     failed_after_mutation = False
@@ -490,6 +491,7 @@ def evaluate_gate_events(
                 matched = data.get("matched_check_ids")
                 if isinstance(matched, list):
                     matched_set = {item for item in matched if isinstance(item, str)}
+                    successful_check_ids.update(matched_set)
                     pending.difference_update(matched_set)
                     if matched_set:
                         evidence_ids.append(str(event.get("entry_sha256", "")))
@@ -506,6 +508,7 @@ def evaluate_gate_events(
         if not matched:
             continue
         pending.difference_update(matched)
+        successful_check_ids.update(matched)
         validation_count += 1
         successful_validation_count += 1
         evidence_ids.append(validation.receipt_sha256)
@@ -537,6 +540,7 @@ def evaluate_gate_events(
         "mutation_count": mutation_count,
         "validation_count": validation_count,
         "successful_validation_count": successful_validation_count,
+        "successful_check_ids": sorted(successful_check_ids),
         "last_mutation_sequence": last_mutation_sequence,
         "validation_evidence_sha256": list(dict.fromkeys(item for item in evidence_ids if item)),
         "security_observation_codes": sorted(risks),

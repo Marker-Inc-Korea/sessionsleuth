@@ -67,11 +67,26 @@
       "additionalProperties": false,
       "required": ["agent", "model", "fresh_context", "read_only", "cross_vendor"],
       "properties": {
-        "agent": {"enum": ["codex", "claude-code"]},
+        "agent": {"enum": ["codex", "claude-code", "consensus"]},
         "model": {"type": ["string", "null"]},
         "fresh_context": {"const": true},
         "read_only": {"const": true},
-        "cross_vendor": {"type": "boolean"}
+        "cross_vendor": {"type": "boolean"},
+        "members": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["agent", "model", "overall_verdict"],
+            "properties": {
+              "agent": {"enum": ["codex", "claude-code"]},
+              "model": {"type": ["string", "null"]},
+              "overall_verdict": {"enum": ["pass", "fail", "indeterminate"]}
+            }
+          }
+        }
       }
     },
     "confidence": {

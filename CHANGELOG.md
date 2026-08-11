@@ -5,6 +5,82 @@ versioning and the structure of Keep a Changelog.
 
 ## Unreleased
 
+## 0.10.0 - 2026-08-11
+
+### Added
+
+- A deterministic AI Agent Forensics Ontology that connects selected
+  workspaces, sessions, source artifacts, versioned requirements, evidence
+  anchors, delegated goals, criteria, reviews, workspace snapshots, and latest
+  completion-gate receipts.
+- `ontology build` and `ontology query` commands, including open-requirement,
+  node status/type, predicate, and related-node filters.
+- Versioned ontology and query JSON Schema contracts plus integrity-checked
+  session-audit discovery APIs.
+
+### Security
+
+- Ontology exports omit raw goal, requirement, review, evidence-reference,
+  session-ID, source-name, and workspace-path text by default. Content and paths
+  require separate explicit disclosure flags, and raw transcripts are never
+  exported.
+- Every graph edge carries its canonical source-document digest. Goal, review,
+  and audit state is loaded through bounded readers with declared digest
+  verification; unsupported or tampered state fails closed.
+- New completion-gate receipts carry a canonical receipt digest that is checked
+  on load. Legacy undigested receipts remain available to status views but are
+  explicitly omitted from ontology exports.
+- Gate receipts and independent review confidence now retain the successful
+  check IDs, not only a validation count, so the recorded mechanical scope is
+  inspectable.
+
+### Validation
+
+- Added contract, privacy-default, deterministic-digest, relationship,
+  tamper-rejection, symlink-rejection, query, and end-to-end CLI regression
+  coverage for the ontology workflow.
+
+## 0.9.0 - 2026-08-10
+
+### Added
+
+- `verify-current` one-command workflow that selects the exact active Codex
+  thread or a recent session with a matching recorded workspace and then runs
+  requirement recovery plus independent result review.
+- Human-labelled calibration suites and reports for requirement status accuracy,
+  active precision/recall, false-pass, indeterminate, latency, and cost metrics,
+  including threshold enforcement and Wilson intervals.
+- Explicit Codex-and-Claude `consensus` review. Criterion disagreement becomes
+  `indeterminate` and remains visible instead of being averaged into a pass.
+- Multi-workspace text, JSON, and standalone HTML dashboards with raw paths
+  omitted by default.
+- Bounded multi-sample `compatibility` checks for parser coverage, partial
+  inputs, unsupported record families, and parse failures.
+
+### Changed
+
+- Project setup can configure the semantic reviewer and bounded retry count
+  directly with `--session-reviewer` and `--session-max-retries`.
+- Standalone review and native Stop-hook continuation are documented as separate
+  repair boundaries; neither path grants new write authority.
+- The public contract bundle now includes calibration suite/report, dashboard,
+  compatibility, and one-command verification schemas.
+
+### Security
+
+- Generated calibration labels cannot be scored until explicit human-review
+  markers are removed, preventing model predictions from becoming their own
+  ground truth by default.
+- Workspace session auto-selection uses bounded leading metadata and exact or
+  descendant working-directory matches; it never falls back to a shared
+  account's globally newest session.
+- Cross-vendor disagreement fails closed as `indeterminate`, and consensus mode
+  requires both authenticated CLIs instead of silently degrading to one.
+
+### Validation
+
+- The local suite passed 165 tests together with Ruff and strict mypy checks.
+
 ## 0.8.0 - 2026-08-10
 
 ### Added

@@ -32,6 +32,10 @@ contract, but the resulting report is still potentially confidential.
 | Session-audit message text | Redacted transient input to the selected requirement extractor | Omitted; source/message IDs, line numbers, actor, timestamp, and source hashes retained as provenance |
 | SessionSleuth continuation feedback | Hash-matched transient control input | Raw text omitted; digest retained so generated feedback is not restored as a user requirement |
 | Extracted requirement ledger | Strict bounded model output | Private title, objective, requirement text/status/confidence, acceptance criteria, uncertainty, and source-record references retained |
+| Calibration suite | Local bounded JSON | Audit path, source-artifact SHA-256, source line, human status/verdict labels, optional latency and cost; raw messages omitted |
+| Multi-project dashboard | Explicitly selected private state | Workspace name and locator hash, goal title/status/summary, gate and audit status; raw path only with `--show-paths` |
+| Agent-forensics ontology | Integrity-checked private goals, reviews, audits, and digest-verified latest gate receipt | Structural graph and content hashes by default; content only with `--include-content`, selected workspace paths only with `--show-paths`; raw transcript always omitted; legacy undigested gate receipts are excluded |
+| Compatibility sample | Bounded local session acquisition | Source base name/digest, coverage, warning and unsupported-type counts; raw path and content omitted |
 
 ## Redaction Classes
 
@@ -82,6 +86,12 @@ references, risks, and recommended actions. Files use mode `0600`, but they can
 still contain source paths, business requirements, or sensitive model output.
 Do not publish a delegation state directory or attach it to an issue.
 
+Dashboard output combines delegation summaries from several projects and can
+therefore reveal more organizational context than one inbox. Raw workspace paths
+are omitted by default, but project names, goal titles, and reviewer summaries
+remain potentially sensitive. HTML output embeds the same JSON data locally and
+must be reviewed before sharing.
+
 Session-audit state uses the same private boundary. Before extraction, recognized
 credentials, email, Korean resident numbers and phone numbers, control characters,
 and common home paths are replaced. The requirement extractor runs from an empty
@@ -89,6 +99,11 @@ private directory rather than the target workspace. Pattern redaction is not a
 complete data-loss-prevention system: remaining business instructions are sent to
 the selected provider, and the generated ledger can still contain confidential
 project detail. Raw message bodies are not written to the audit receipt.
+
+Calibration templates contain source-artifact digests and line numbers so labels
+remain tied to evidence without copying message text. Those anchors can still
+link cases that used the same private artifact. Keep cohort suites and reports
+private unless their linkage and optional cost fields are safe to disclose.
 
 Policy-audit JSON is local operator output rather than persistent gate state.
 Its default contract does not expose the workspace locator or tracked path

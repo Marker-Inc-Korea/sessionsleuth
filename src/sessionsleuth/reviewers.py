@@ -33,6 +33,7 @@ class ReviewerResult:
     model: str | None
     output: dict[str, Any]
     reason_codes: tuple[str, ...]
+    members: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -448,4 +449,106 @@ def run_reviewer(
         model=result.model,
         output=output,
         reason_codes=reason_codes,
+    )
+
+
+def consensus_reviewer_results(
+    results: Sequence[ReviewerResult],
+    *,
+    criterion_ids: Sequence[str],
+) -> ReviewerResult:
+    """Combine independent reviewers without converting disagreement into a pass."""
+
+    agents = [result.agent for result in results]
+    if len(results) < 2 or len(set(agents)) != len(agents):
+        raise ReviewerError(
+            "invalid_reviewer_consensus",
+            "consensus requires at least two distinct reviewer agents",
+        )
+    criteria_by_result = [
+        {
+            str(item["id"]): item
+            for item in result.output["criteria"]
+            if isinstance(item, Mapping)
+        }
+        for result in results
+    ]
+    combined_criteria: list[dict[str, Any]] = []
+    disagreement = False
+    for criterion_id in criterion_ids:
+        members = [items[criterion_id] for items in criteria_by_result]
+        verdicts = {str(item["verdict"]) for item in members}
+        verdict = next(iter(verdicts)) if len(verdicts) == 1 else "indeterminate"
+        disagreement = disagreement or len(verdicts) > 1
+        reasons = [
+            f"{result.agent}: {member['reason']}"
+            for result, member in zip(results, members, strict=True)
+        ]
+        evidence: list[str] = []
+        for result, member in zip(results, members, strict=True):
+            for item in member["evidence"]:
+                value = f"[{result.agent}] {item}"[:1000]
+                if value not in evidence:
+                    evidence.append(value)
+                if len(evidence) >= 20:
+                    break
+            if len(evidence) >= 20:
+                break
+        combined_criteria.append(
+            {
+                "id": criterion_id,
+                "verdict": verdict,
+                "reason": " | ".join(reasons)[:2000],
+                "evidence": evidence,
+            }
+        )
+    criterion_verdicts = {item["verdict"] for item in combined_criteria}
+    overall = (
+        "fail"
+        if "fail" in criterion_verdicts
+        else "indeterminate"
+        if "indeterminate" in criterion_verdicts
+        else "pass"
+    )
+
+    def combined_list(name: str) -> list[str]:
+        output: list[str] = []
+        for result in results:
+            for item in result.output[name]:
+                value = f"[{result.agent}] {item}"[:1000]
+                if value not in output:
+                    output.append(value)
+                if len(output) >= 20:
+                    return output
+        return output
+
+    summary = " | ".join(
+        f"{result.agent}={result.output['overall_verdict']}: {result.output['summary']}"
+        for result in results
+    )[:4000]
+    reason_codes = list(
+        dict.fromkeys(code for result in results for code in result.reason_codes)
+    )
+    if disagreement:
+        reason_codes.append("reviewer_disagreement")
+    return ReviewerResult(
+        agent="consensus",
+        model=None,
+        output={
+            "model_overall_verdict": overall,
+            "overall_verdict": overall,
+            "summary": summary,
+            "criteria": combined_criteria,
+            "risks": combined_list("risks"),
+            "recommended_actions": combined_list("recommended_actions"),
+        },
+        reason_codes=tuple(reason_codes),
+        members=tuple(
+            {
+                "agent": result.agent,
+                "model": result.model,
+                "overall_verdict": result.output["overall_verdict"],
+            }
+            for result in results
+        ),
     )

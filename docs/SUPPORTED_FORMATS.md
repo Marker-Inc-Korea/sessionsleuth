@@ -94,6 +94,7 @@ explicit `indeterminate` result rather than an endpoint-snapshot-only pass.
 
 ```bash
 sessionsleuth doctor
+sessionsleuth compatibility --sample-count 5 --minimum-coverage 0.8
 sessionsleuth inspect path/to/session.jsonl --agent auto
 ```
 
@@ -103,6 +104,12 @@ it does not print record content. It uses the audit acquisition profile: every
 byte is hashed and every valid record is classified, while only up to 20,000
 requirement-bearing records are retained from a source bounded to 512 MiB and
 500,000 records. Full forensic timelines keep the stricter default bound.
+
+`compatibility` applies the same bounded parser to up to 20 recent samples per
+agent and reports minimum and mean coverage, partial inputs, parse failures, and
+unsupported record-family counts. It exits with status 1 when the configured
+minimum coverage is missed, any sample cannot be parsed, or `--fail-on-partial`
+is selected and a warning remains. Source content and raw paths are omitted.
 
 ## Failure Semantics
 

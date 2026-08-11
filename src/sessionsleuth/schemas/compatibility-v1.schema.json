@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:compatibility:v1",
+  "title": "SessionSleuth format compatibility v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generated_at", "status", "minimum_coverage", "fail_on_partial", "agents"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.compatibility.v1"},
+    "generated_at": {"type": "string"},
+    "status": {"enum": ["pass", "fail"]},
+    "minimum_coverage": {"type": "number", "minimum": 0, "maximum": 1},
+    "fail_on_partial": {"type": "boolean"},
+    "agents": {"type": "array", "items": {"type": "object"}}
+  }
+}

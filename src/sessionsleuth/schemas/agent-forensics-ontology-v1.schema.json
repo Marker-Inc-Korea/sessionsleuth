@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:agent-forensics-ontology:v1",
+  "title": "SessionSleuth agent forensics ontology v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generated_at", "graph_sha256", "scope", "vocabulary", "nodes", "edges", "source_documents", "counts"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.agent-forensics-ontology.v1"},
+    "generated_at": {"type": "string", "minLength": 1},
+    "graph_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspace_count", "content_disclosure", "path_disclosure", "historical_completeness", "semantic_verdict_is_ground_truth", "unverified_gate_receipts_omitted"],
+      "properties": {
+        "workspace_count": {"type": "integer", "minimum": 1, "maximum": 100},
+        "content_disclosure": {"type": "boolean"},
+        "path_disclosure": {"type": "boolean"},
+        "historical_completeness": {"type": "string", "minLength": 1},
+        "semantic_verdict_is_ground_truth": {"const": false},
+        "unverified_gate_receipts_omitted": {"type": "integer", "minimum": 0, "maximum": 100}
+      }
+    },
+    "vocabulary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["namespace", "classes", "predicates"],
+      "properties": {
+        "namespace": {"type": "string", "minLength": 1},
+        "classes": {"type": "array", "items": {"$ref": "#/$defs/class"}},
+        "predicates": {"type": "array", "items": {"$ref": "#/$defs/predicate"}}
+      }
+    },
+    "nodes": {"type": "array", "maxItems": 50000, "items": {"$ref": "#/$defs/node"}},
+    "edges": {"type": "array", "maxItems": 100000, "items": {"$ref": "#/$defs/edge"}},
+    "source_documents": {"type": "array", "maxItems": 50000, "items": {"$ref": "#/$defs/source"}},
+    "counts": {"$ref": "#/$defs/counts"}
+  },
+  "$defs": {
+    "class": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "description"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "description": {"type": "string", "minLength": 1}
+      }
+    },
+    "predicate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "domain", "range", "description"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "domain": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "range": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "description": {"type": "string", "minLength": 1}
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "status", "created_at", "content_sha256", "properties"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^urn:sessionsleuth:"},
+        "type": {"type": "string", "minLength": 1},
+        "status": {"type": "string", "minLength": 1},
+        "created_at": {"type": ["string", "null"]},
+        "content_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "properties": {"type": "object"},
+        "content": {"type": "string"},
+        "label": {"type": "string"}
+      }
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "subject", "predicate", "object", "status", "confidence", "source_document_sha256"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^urn:sessionsleuth:edge:"},
+        "subject": {"type": "string", "pattern": "^urn:sessionsleuth:"},
+        "predicate": {"type": "string", "minLength": 1},
+        "object": {"type": "string", "pattern": "^urn:sessionsleuth:"},
+        "status": {"type": "string", "minLength": 1},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "source_document_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "record_id", "content_sha256", "declared_sha256", "integrity"],
+      "properties": {
+        "schema": {"type": "string", "minLength": 1},
+        "record_id": {"type": "string", "minLength": 1},
+        "content_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "declared_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "integrity": {"enum": ["verified", "embedded_reference", "schema_checked"]}
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodes", "edges", "source_documents", "open_requirements"],
+      "properties": {
+        "nodes": {"type": "integer", "minimum": 0},
+        "edges": {"type": "integer", "minimum": 0},
+        "source_documents": {"type": "integer", "minimum": 0},
+        "open_requirements": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

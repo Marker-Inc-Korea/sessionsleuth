@@ -72,6 +72,10 @@ The release gate covers:
   handler-only uninstall, and retained policy/state;
 - strict type checking, linting, package build, installed-wheel smoke tests,
   public-hygiene scan, SBOM generation, and artifact checksums;
+- deterministic agent-forensics graph construction, default content/path
+  omission, supersession confidence, open-requirement queries, graph and gate
+  receipt digest tamper rejection, legacy receipt exclusion, symlink rejection,
+  and installed-wheel ontology CLI execution;
 - schema-only smoke tests against locally observed Claude Code and Codex
   artifacts without committing or printing their content.
 
@@ -163,6 +167,44 @@ into a supported family. Twenty-six malformed JSON source lines remained
 visible, so the trace correctly stayed partial despite 100% coverage of valid
 records. The bounded message selector retained 164 user messages and 311 nearby
 assistant-context messages in a 627,099-byte extraction prompt.
+
+The 0.9.0 local qualification passed 165 tests together with Ruff and strict
+mypy. Added coverage includes workspace-bound session selection, independent
+calibration-label enforcement and metric aggregation, cross-vendor disagreement,
+multi-project dashboard aggregation, multi-sample parser compatibility, and all
+new bundled schemas. No local model or GPU was used by this regression run.
+
+The 0.10.0 local qualification passed 172 tests together with Ruff, strict mypy,
+public-hygiene and version checks, isolated sdist/wheel builds, wheel-content
+inspection, and an installed-wheel ontology query. A privacy-default graph was
+also built twice from retained local dogfood state: both builds produced the
+same graph digest, the ontology and query outputs matched their bundled schemas,
+and exact checks confirmed that the selected workspace path and known raw
+session ID were absent. The graph contained 108 nodes, 134 edges, and three open
+requirements. These counts describe one local state snapshot and are not an
+accuracy benchmark.
+
+The first fresh Codex review of the ontology found that legacy gate receipts had
+only bounded schema checks and no independent receipt digest. New receipts now
+carry a canonical digest, a present invalid digest fails closed, and undigested
+legacy receipts are excluded from ontology evidence while remaining readable by
+status views. Regression tests cover generated-receipt schema validation,
+tampering, verified ontology inclusion, and legacy exclusion. This is another
+defect-discovery example, not evidence that the semantic reviewer is always
+correct.
+
+A follow-up review then found that the state-bound gate evidence exposed only a
+successful validation count, not the IDs of checks that succeeded. The receipt
+and delegation-review confidence contracts now preserve sorted successful check
+IDs, with regression coverage for the configured `python-tests` scope. The
+receipt digest detects accidental or uncoordinated mutation; it is not a
+signature and does not authenticate state against an attacker who can rewrite
+the receipt and recompute its digest.
+
+The calibration command is infrastructure for collecting representative
+accuracy evidence; the repository still has no independently labelled real-user
+cohort. Passing unit tests establish deterministic scorer and adapter behavior,
+not semantic accuracy, false-pass performance, or autonomous release fitness.
 
 The 0.8.0 local qualification passed 153 tests together with Ruff, mypy,
 public-hygiene scanning, sdist and wheel builds, an installed-wheel CLI smoke

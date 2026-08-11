@@ -10,9 +10,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from .jsonutil import StrictJsonError, loads_strict
 from .models import AgentKind
 
 _CODEX_THREAD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,127}")
+_MAX_METADATA_SCAN_BYTES = 1024 * 1024
+_MAX_METADATA_SCAN_LINES = 512
 
 
 class DiscoveryError(ValueError):
@@ -140,3 +143,80 @@ def current_codex_session(
             "multiple Codex artifacts matched CODEX_THREAD_ID; provide an exact path",
         )
     return matches[0]
+
+
+def _session_cwd(candidate: SessionCandidate) -> Path | None:
+    """Read only enough leading JSONL metadata to identify the session workspace."""
+
+    try:
+        metadata = candidate.path.lstat()
+    except OSError:
+        return None
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(candidate.path, flags)
+        with os.fdopen(descriptor, "rb", closefd=True) as handle:
+            descriptor = None
+            total = 0
+            for _index in range(_MAX_METADATA_SCAN_LINES):
+                raw = handle.readline(_MAX_METADATA_SCAN_BYTES - total + 1)
+                if not raw:
+                    break
+                total += len(raw)
+                if total > _MAX_METADATA_SCAN_BYTES or len(raw) > _MAX_METADATA_SCAN_BYTES:
+                    break
+                try:
+                    value = loads_strict(raw.decode("utf-8"))
+                except (UnicodeDecodeError, StrictJsonError):
+                    continue
+                if not isinstance(value, Mapping):
+                    continue
+                cwd: object = value.get("cwd")
+                if candidate.agent == "codex":
+                    payload = value.get("payload")
+                    if isinstance(payload, Mapping):
+                        cwd = payload.get("cwd")
+                if isinstance(cwd, str) and cwd and "\x00" not in cwd:
+                    return Path(cwd).expanduser().resolve(strict=False)
+    except OSError:
+        return None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    return None
+
+
+def sessions_for_workspace(
+    workspace: str | Path,
+    *,
+    agent: Literal["auto", "claude-code", "codex"] = "auto",
+    roots: Mapping[AgentKind, Path] | None = None,
+    max_scan: int = 200,
+) -> tuple[SessionCandidate, ...]:
+    """Return recent sessions whose recorded cwd is the workspace or a child."""
+
+    if not 1 <= max_scan <= 2000:
+        raise DiscoveryError("invalid_limit", "max_scan must be within 1-2000")
+    try:
+        target = Path(workspace).expanduser().resolve(strict=True)
+    except OSError as exc:
+        raise DiscoveryError("workspace_missing", "workspace does not exist") from exc
+    candidates = discover_sessions(agent=agent, roots=roots)
+    exact: list[SessionCandidate] = []
+    descendants: list[SessionCandidate] = []
+    for candidate in candidates[:max_scan]:
+        cwd = _session_cwd(candidate)
+        if cwd is None:
+            continue
+        if cwd == target:
+            exact.append(candidate)
+            continue
+        try:
+            cwd.relative_to(target)
+        except ValueError:
+            continue
+        descendants.append(candidate)
+    return tuple((*exact, *descendants))

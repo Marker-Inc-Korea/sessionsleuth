@@ -392,6 +392,41 @@ def test_codex_review_persists_schema_valid_receipt_and_inbox(
     assert all(path.stat().st_mode & 0o077 == 0 for path in state_files)
 
 
+def test_consensus_review_persists_disagreement_as_indeterminate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    jsonschema = __import__("jsonschema")
+    workspace = _workspace(tmp_path)
+    state = tmp_path / "state"
+    binaries = tmp_path / "bin"
+    binaries.mkdir()
+    _fake_codex(binaries)
+    _fake_claude(binaries)
+    _prepend_path(monkeypatch, binaries)
+    goal = create_goal(
+        workspace,
+        objective="Make answer() return 42.",
+        criteria=["answer() returns the integer 42 and has a regression test."],
+        worker_agent="unknown",
+        state_root=state,
+    )
+
+    receipt = review_goal(
+        workspace,
+        goal,
+        reviewer="consensus",
+        timeout_seconds=30,
+        state_root=state,
+    )
+
+    assert receipt["verdict"] == "indeterminate"
+    assert receipt["reviewer"]["agent"] == "consensus"
+    assert len(receipt["reviewer"]["members"]) == 2
+    assert "reviewer_disagreement" in receipt["reason_codes"]
+    jsonschema.validate(receipt, load_schema("delegation-review"))
+
+
 def test_workspace_change_during_review_downgrades_pass(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

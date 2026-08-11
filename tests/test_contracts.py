@@ -11,11 +11,17 @@ from sessionsleuth.reporting import build_report
 
 def test_bundled_schemas_have_stable_names() -> None:
     assert schema_names() == (
+        "agent-forensics-ontology",
+        "agent-forensics-query",
+        "calibration-report",
+        "calibration-suite",
         "ci-evidence",
         "ci-status",
         "ci-trust-policy",
         "ci-verification-receipt",
         "comparison",
+        "compatibility",
+        "dashboard",
         "delegation-goal",
         "delegation-inbox",
         "delegation-review",
@@ -27,6 +33,7 @@ def test_bundled_schemas_have_stable_names() -> None:
         "gate-receipt",
         "report",
         "session-audit",
+        "verify-current",
     )
     for name in schema_names():
         schema = load_schema(name)

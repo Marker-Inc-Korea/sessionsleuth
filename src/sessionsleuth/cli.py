@@ -10,6 +10,11 @@ from pathlib import Path
 
 from . import __version__
 from .analysis import RULE_CATALOG, SEVERITY_ORDER
+from .calibration import (
+    calibration_template,
+    render_calibration_text,
+    score_calibration_suite,
+)
 from .ci_evidence import (
     ci_status_document,
     create_ci_evidence,
@@ -25,7 +30,10 @@ from .ci_trust import (
     write_ci_trust,
 )
 from .comparison import compare_reports, load_or_analyze, render_comparison_text
+from .compatibility import assess_compatibility, render_compatibility_text
 from .contracts import render_schema, schema_names
+from .current_workflow import render_verify_current_text, verify_current_workspace
+from .dashboard import build_dashboard, render_dashboard_html, render_dashboard_text
 from .delegation import (
     DelegationError,
     create_goal,
@@ -59,6 +67,13 @@ from .installer import (
 )
 from .integrity import load_hmac_key, source_matches, verify_report
 from .jsonutil import StrictJsonError, loads_strict
+from .ontology import (
+    build_forensics_ontology,
+    load_forensics_ontology,
+    query_forensics_ontology,
+    render_ontology_query_text,
+    render_ontology_text,
+)
 from .parsers import parse_session
 from .policy_audit import (
     DEFAULT_MAX_TRACKED_FILES,
@@ -108,6 +123,20 @@ def _parser() -> argparse.ArgumentParser:
     doctor = subparsers.add_parser("doctor", help="check local discovery and parser compatibility")
     doctor.add_argument("--format", choices=("text", "json"), default="text")
 
+    compatibility = subparsers.add_parser(
+        "compatibility",
+        help="sample recent sessions for parser format regressions",
+    )
+    compatibility.add_argument(
+        "--agent",
+        choices=("auto", "claude-code", "codex"),
+        default="auto",
+    )
+    compatibility.add_argument("--sample-count", type=int, default=5)
+    compatibility.add_argument("--minimum-coverage", type=float, default=0.8)
+    compatibility.add_argument("--fail-on-partial", action="store_true")
+    compatibility.add_argument("--format", choices=("text", "json"), default="text")
+
     compare = subparsers.add_parser("compare", help="compare two reports or session artifacts")
     compare.add_argument("left")
     compare.add_argument("right")
@@ -141,6 +170,18 @@ def _parser() -> argparse.ArgumentParser:
         choices=("off", "advisory", "enforce"),
         default="off",
         help="opt-in independent requirement audit at Stop",
+    )
+    setup.add_argument(
+        "--session-reviewer",
+        choices=("auto", "codex", "claude-code", "consensus"),
+        default="auto",
+        help="reviewer policy for automatic completion audits",
+    )
+    setup.add_argument(
+        "--session-max-retries",
+        type=int,
+        default=2,
+        help="bounded semantic repair attempts before NEEDS_REVIEW",
     )
     setup.add_argument("--skip-policy", action="store_true")
     setup.add_argument("--dry-run", action="store_true")
@@ -195,9 +236,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     review.add_argument(
         "--reviewer",
-        choices=("auto", "codex", "claude", "claude-code"),
+        choices=("auto", "codex", "claude", "claude-code", "consensus"),
         default="auto",
-        help="fresh read-only reviewer; auto prefers a different vendor",
+        help="fresh read-only reviewer; consensus requires Codex and Claude",
     )
     review.add_argument("--model", help="optional reviewer model override")
     review.add_argument("--timeout", type=int, default=600, help="review timeout in seconds")
@@ -243,7 +284,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     audit_session.add_argument(
         "--reviewer",
-        choices=("auto", "codex", "claude", "claude-code"),
+        choices=("auto", "codex", "claude", "claude-code", "consensus"),
         default="auto",
         help="fresh read-only agent used to verify active requirements",
     )
@@ -268,12 +309,145 @@ def _parser() -> argparse.ArgumentParser:
         default="text",
     )
 
+    verify_current = subparsers.add_parser(
+        "verify-current",
+        help="auto-select this workspace's session and verify it end to end",
+    )
+    verify_current.add_argument(
+        "--workspace",
+        default=".",
+        help="Git or bounded non-Git workspace to verify",
+    )
+    verify_current.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        help="exact session JSONL override; repeat for ordered sources",
+    )
+    verify_current.add_argument(
+        "--agent",
+        choices=("auto", "claude-code", "codex"),
+        default="auto",
+    )
+    verify_current.add_argument(
+        "--extractor",
+        choices=("auto", "codex", "claude", "claude-code"),
+        default="auto",
+    )
+    verify_current.add_argument(
+        "--reviewer",
+        choices=("auto", "codex", "claude", "claude-code", "consensus"),
+        default="auto",
+    )
+    verify_current.add_argument("--extractor-model")
+    verify_current.add_argument("--reviewer-model")
+    verify_current.add_argument("--timeout", type=int, default=600)
+    verify_current.add_argument("--max-budget-usd", type=float, default=2.0)
+    verify_current.add_argument("--max-scan", type=int, default=200)
+    verify_current.add_argument(
+        "--exclude-last-user-message",
+        action="store_true",
+        help="exclude a final meta-request that only asks SessionSleuth to run",
+    )
+    verify_current.add_argument("--state-dir", help=argparse.SUPPRESS)
+    verify_current.add_argument("--format", choices=("text", "json"), default="text")
+
     inbox = subparsers.add_parser(
         "inbox",
         help="show delegated work that is verified or needs follow-up",
     )
     inbox.add_argument("--state-dir", help=argparse.SUPPRESS)
     inbox.add_argument("--format", choices=("text", "json"), default="text")
+
+    dashboard = subparsers.add_parser(
+        "dashboard",
+        help="aggregate completion state across selected workspaces",
+    )
+    dashboard.add_argument(
+        "--workspace",
+        action="append",
+        default=[],
+        help="workspace to include; repeat for multiple projects (default: current)",
+    )
+    dashboard.add_argument("--show-paths", action="store_true")
+    dashboard.add_argument(
+        "--fail-on-open",
+        action="store_true",
+        help="return exit 1 when failed, pending, or needs-review work exists",
+    )
+    dashboard.add_argument("--state-dir", help=argparse.SUPPRESS)
+    dashboard.add_argument("--format", choices=("text", "json", "html"), default="text")
+    dashboard.add_argument("--output", help="write JSON or HTML without overwriting")
+
+    ontology = subparsers.add_parser(
+        "ontology",
+        help="build or query an agent-forensics evidence graph",
+    )
+    ontology_actions = ontology.add_subparsers(dest="ontology_action", required=True)
+    ontology_build = ontology_actions.add_parser(
+        "build",
+        help="build a versioned graph from integrity-checked SessionSleuth state",
+    )
+    ontology_build.add_argument(
+        "--workspace",
+        action="append",
+        default=[],
+        help="workspace to include; repeat for multiple projects (default: current)",
+    )
+    ontology_build.add_argument(
+        "--audit",
+        action="append",
+        default=[],
+        help="additional exported session-audit JSON; repeat as needed",
+    )
+    ontology_build.add_argument(
+        "--include-content",
+        action="store_true",
+        help="include goal, requirement, summary, and evidence text",
+    )
+    ontology_build.add_argument(
+        "--show-paths",
+        action="store_true",
+        help="include selected workspace paths",
+    )
+    ontology_build.add_argument("--state-dir", help=argparse.SUPPRESS)
+    ontology_build.add_argument("--format", choices=("text", "json"), default="text")
+    ontology_build.add_argument("--output", help="write graph JSON without overwriting")
+    ontology_query = ontology_actions.add_parser(
+        "query",
+        help="query a previously built graph without invoking an LLM",
+    )
+    ontology_query.add_argument("graph", help="agent-forensics ontology JSON")
+    ontology_query.add_argument("--node-type", action="append", default=[])
+    ontology_query.add_argument("--status", action="append", default=[])
+    ontology_query.add_argument("--predicate", action="append", default=[])
+    ontology_query.add_argument("--related-to")
+    ontology_query.add_argument("--open-requirements", action="store_true")
+    ontology_query.add_argument("--format", choices=("text", "json"), default="text")
+    ontology_query.add_argument("--output", help="write query result without overwriting")
+
+    calibrate = subparsers.add_parser(
+        "calibrate",
+        help="create or score a human-labelled session-audit cohort",
+    )
+    calibration_actions = calibrate.add_subparsers(
+        dest="calibration_action",
+        required=True,
+    )
+    calibration_template_parser = calibration_actions.add_parser(
+        "template",
+        help="create a cohort labelling template from session audits",
+    )
+    calibration_template_parser.add_argument("audit", nargs="+")
+    calibration_template_parser.add_argument("--suite-id", required=True)
+    calibration_template_parser.add_argument("--output", required=True)
+    calibration_score = calibration_actions.add_parser(
+        "score",
+        help="score reviewed cohort labels and enforce thresholds",
+    )
+    calibration_score.add_argument("suite")
+    calibration_score.add_argument("--output")
+    calibration_score.add_argument("--format", choices=("text", "json"), default="text")
 
     policy = subparsers.add_parser(
         "policy",
@@ -290,6 +464,12 @@ def _parser() -> argparse.ArgumentParser:
         default="off",
         help="session-audit mode for a newly initialized policy",
     )
+    policy.add_argument(
+        "--session-reviewer",
+        choices=("auto", "codex", "claude-code", "consensus"),
+        default="auto",
+    )
+    policy.add_argument("--session-max-retries", type=int, default=2)
     policy.add_argument("--dry-run", action="store_true")
     policy.add_argument("--format", choices=("text", "json"), default="text")
     policy.add_argument(
@@ -439,6 +619,22 @@ def _doctor(args: argparse.Namespace) -> int:
     return EXIT_INPUT if result.get("status") == "fail" else EXIT_OK
 
 
+def _compatibility(args: argparse.Namespace) -> int:
+    result = assess_compatibility(
+        agent=args.agent,
+        sample_count=args.sample_count,
+        minimum_coverage=args.minimum_coverage,
+        fail_on_partial=bool(args.fail_on_partial),
+    )
+    output = (
+        json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if args.format == "json"
+        else render_compatibility_text(result)
+    )
+    print(output, end="")
+    return EXIT_OK if result["status"] == "pass" else EXIT_FINDINGS
+
+
 def _compare(args: argparse.Namespace) -> int:
     left_key = load_hmac_key(args.left_hmac_key_file) if args.left_hmac_key_file else None
     right_key = load_hmac_key(args.right_hmac_key_file) if args.right_hmac_key_file else None
@@ -542,19 +738,29 @@ def _setup(args: argparse.Namespace) -> int:
     policy_result: dict[str, object] | None = None
     if args.skip_policy and args.session_audit != "off":
         raise ValueError("--session-audit requires policy setup")
+    if args.session_audit == "off" and (
+        args.session_reviewer != "auto" or args.session_max_retries != 2
+    ):
+        raise ValueError("session reviewer and retries require --session-audit")
     if not args.skip_policy:
         path, policy, changed = write_suggested_policy(
             workspace,
             mode=args.mode,
             session_audit_mode=args.session_audit,
+            session_audit_reviewer=args.session_reviewer,
+            session_audit_max_retries=args.session_max_retries,
             dry_run=bool(args.dry_run),
         )
         if (
             args.session_audit != "off"
-            and policy.session_audit.mode != args.session_audit
+            and (
+                policy.session_audit.mode != args.session_audit
+                or policy.session_audit.reviewer != args.session_reviewer
+                or policy.session_audit.max_retries != args.session_max_retries
+            )
         ):
             raise ValueError(
-                "the existing policy has a different session_audit mode; "
+                "the existing policy has different session_audit settings; "
                 "review and update .sessionsleuth/policy.json explicitly"
             )
         policy_result = {
@@ -721,6 +927,123 @@ def _audit_session(args: argparse.Namespace) -> int:
     return EXIT_OK if audit["verdict"] == "pass" else EXIT_FINDINGS
 
 
+def _verify_current(args: argparse.Namespace) -> int:
+    result = verify_current_workspace(
+        args.workspace,
+        sources=args.source,
+        agent=args.agent,
+        extractor=args.extractor,
+        reviewer=args.reviewer,
+        extractor_model=args.extractor_model,
+        reviewer_model=args.reviewer_model,
+        timeout_seconds=args.timeout,
+        max_budget_usd=args.max_budget_usd,
+        state_root=args.state_dir,
+        max_scan=args.max_scan,
+        exclude_last_user_message=bool(args.exclude_last_user_message),
+    )
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(render_verify_current_text(result), end="")
+    audit = result["audit"]
+    return EXIT_OK if audit["verdict"] == "pass" else EXIT_FINDINGS
+
+
+def _dashboard(args: argparse.Namespace) -> int:
+    result = build_dashboard(
+        args.workspace or ["."],
+        state_root=args.state_dir,
+        show_paths=bool(args.show_paths),
+    )
+    renderers = {
+        "text": render_dashboard_text,
+        "json": lambda value: json.dumps(
+            value,
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        "html": render_dashboard_html,
+    }
+    output = renderers[args.format](result)
+    if args.output:
+        path = write_output(args.output, output)
+        print(f"Dashboard written: {path}")
+    else:
+        print(output, end="")
+    counts = result["counts"]
+    open_work = counts["failed"] or counts["needs_review"] or counts["pending"]
+    return EXIT_FINDINGS if args.fail_on_open and open_work else EXIT_OK
+
+
+def _ontology(args: argparse.Namespace) -> int:
+    if args.ontology_action == "build":
+        result = build_forensics_ontology(
+            args.workspace or ["."],
+            state_root=args.state_dir,
+            audit_paths=args.audit,
+            include_content=bool(args.include_content),
+            show_paths=bool(args.show_paths),
+        )
+        graph_json = json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if args.output:
+            path = write_output(args.output, graph_json)
+            print(f"Ontology graph written: {path}")
+        elif args.format == "json":
+            print(graph_json, end="")
+        else:
+            print(render_ontology_text(result), end="")
+        return EXIT_OK
+    graph = load_forensics_ontology(args.graph)
+    result = query_forensics_ontology(
+        graph,
+        node_types=args.node_type,
+        statuses=args.status,
+        predicates=args.predicate,
+        related_to=args.related_to,
+        open_requirements=bool(args.open_requirements),
+    )
+    output = (
+        json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if args.format == "json"
+        else render_ontology_query_text(result)
+    )
+    if args.output:
+        path = write_output(args.output, output)
+        print(f"Ontology query written: {path}")
+    else:
+        print(output, end="")
+    return EXIT_OK
+
+
+def _calibrate(args: argparse.Namespace) -> int:
+    if args.calibration_action == "template":
+        result = calibration_template(
+            args.audit,
+            output_path=args.output,
+            suite_id=args.suite_id,
+        )
+        output = json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        path = write_output(args.output, output)
+        print(f"Calibration template written: {path}")
+        print("Review every generated label and remove *_review_required fields before scoring.")
+        return EXIT_OK
+    result = score_calibration_suite(args.suite)
+    output = (
+        json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if args.format == "json"
+        else render_calibration_text(result)
+    )
+    if args.output:
+        path = write_output(args.output, output)
+        print(f"Calibration report written: {path}")
+    else:
+        print(output, end="")
+    return EXIT_OK if result["qualified"] else EXIT_FINDINGS
+
+
 def _policy(args: argparse.Namespace) -> int:
     if args.action == "replay":
         if not args.baseline or not args.candidate:
@@ -767,18 +1090,28 @@ def _policy(args: argparse.Namespace) -> int:
         return EXIT_FINDINGS if args.fail_on_fallback and fallback_count else EXIT_OK
     result: dict[str, object]
     if args.action == "init":
+        if args.session_audit == "off" and (
+            args.session_reviewer != "auto" or args.session_max_retries != 2
+        ):
+            raise ValueError("session reviewer and retries require --session-audit")
         path, policy, changed = write_suggested_policy(
             workspace,
             mode=args.mode,
             session_audit_mode=args.session_audit,
+            session_audit_reviewer=args.session_reviewer,
+            session_audit_max_retries=args.session_max_retries,
             dry_run=bool(args.dry_run),
         )
         if (
             args.session_audit != "off"
-            and policy.session_audit.mode != args.session_audit
+            and (
+                policy.session_audit.mode != args.session_audit
+                or policy.session_audit.reviewer != args.session_reviewer
+                or policy.session_audit.max_retries != args.session_max_retries
+            )
         ):
             raise ValueError(
-                "the existing policy has a different session_audit mode; "
+                "the existing policy has different session_audit settings; "
                 "review and update .sessionsleuth/policy.json explicitly"
             )
         result = {
@@ -960,6 +1293,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     handlers = {
         "inspect": _inspect,
         "doctor": _doctor,
+        "compatibility": _compatibility,
         "compare": _compare,
         "verify": _verify,
         "rules": _rules,
@@ -969,7 +1303,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "status": _status,
         "review": _review,
         "audit-session": _audit_session,
+        "verify-current": _verify_current,
         "inbox": _inbox,
+        "dashboard": _dashboard,
+        "ontology": _ontology,
+        "calibrate": _calibrate,
         "policy": _policy,
         "ci": _ci,
         "hook": _hook,

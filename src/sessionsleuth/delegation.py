@@ -31,6 +31,7 @@ from .mutation_monitor import WorkspaceMutationMonitor
 from .reviewers import (
     ReviewerError,
     build_review_prompt,
+    consensus_reviewer_results,
     detect_worker_agent,
     run_reviewer,
     select_reviewer,
@@ -379,6 +380,7 @@ def _gate_evidence(
         "reason_codes": receipt.get("reason_codes", []),
         "missing_check_ids": receipt.get("missing_check_ids", []),
         "successful_validation_count": evidence.get("successful_validation_count"),
+        "successful_check_ids": evidence.get("successful_check_ids", []),
         "security_observation_codes": evidence.get("security_observation_codes", []),
         "receipt_sha256": receipt.get("receipt_sha256"),
     }
@@ -431,7 +433,6 @@ def review_goal(
                 "incomplete_workspace_snapshot",
                 "review requires a complete bounded Git or filesystem content snapshot",
             )
-        selected = select_reviewer(reviewer, worker_agent=str(goal_value["worker_agent"]))
         gate = _gate_evidence(root, before, state_root)
         prompt = build_review_prompt(
             goal_value,
@@ -445,47 +446,85 @@ def review_goal(
             if before.kind == "filesystem"
             else []
         )
-        try:
-            result = run_reviewer(
-                selected,
-                workspace=root,
-                prompt=prompt,
-                criterion_ids=criterion_ids,
-                timeout_seconds=timeout_seconds,
-                model=model,
-                max_budget_usd=max_budget_usd,
-                skip_git_repo_check=before.kind == "filesystem",
-            )
-        except ReviewerError as exc:
-            fallback_codes = {
-                "process_timeout",
-                "reviewer_authentication_required",
-                "reviewer_failed",
-            }
-            if reviewer != "auto" or model is not None or exc.code not in fallback_codes:
-                raise DelegationError(exc.code, str(exc)) from exc
-            fallback_name = "codex" if selected == "claude-code" else "claude-code"
-            try:
-                fallback = select_reviewer(
-                    fallback_name,
-                    worker_agent=str(goal_value["worker_agent"]),
+        if reviewer == "consensus":
+            if model is not None:
+                raise DelegationError(
+                    "invalid_consensus_model",
+                    "consensus review does not accept one shared model override",
                 )
+            try:
+                consensus_results = [
+                    run_reviewer(
+                        select_reviewer(
+                            name,
+                            worker_agent=str(goal_value["worker_agent"]),
+                        ),
+                        workspace=root,
+                        prompt=prompt,
+                        criterion_ids=criterion_ids,
+                        timeout_seconds=timeout_seconds,
+                        model=None,
+                        max_budget_usd=max_budget_usd,
+                        skip_git_repo_check=before.kind == "filesystem",
+                    )
+                    for name in ("codex", "claude-code")
+                ]
+                result = consensus_reviewer_results(
+                    consensus_results,
+                    criterion_ids=criterion_ids,
+                )
+            except ReviewerError as exc:
+                raise DelegationError(
+                    "consensus_reviewer_failed",
+                    f"cross-vendor consensus could not complete: {exc.code}",
+                ) from exc
+        else:
+            selected = select_reviewer(
+                reviewer,
+                worker_agent=str(goal_value["worker_agent"]),
+            )
+            try:
                 result = run_reviewer(
-                    fallback,
+                    selected,
                     workspace=root,
                     prompt=prompt,
                     criterion_ids=criterion_ids,
                     timeout_seconds=timeout_seconds,
-                    model=None,
+                    model=model,
                     max_budget_usd=max_budget_usd,
                     skip_git_repo_check=before.kind == "filesystem",
                 )
-            except ReviewerError as fallback_error:
-                raise DelegationError(
-                    "reviewer_fallback_failed",
-                    f"auto reviewers failed ({selected}: {exc.code}; {fallback_name}: {fallback_error.code})",
-                ) from fallback_error
-            adapter_reason_codes.extend(("preferred_reviewer_unavailable", exc.code))
+            except ReviewerError as exc:
+                fallback_codes = {
+                    "process_timeout",
+                    "reviewer_authentication_required",
+                    "reviewer_failed",
+                }
+                if reviewer != "auto" or model is not None or exc.code not in fallback_codes:
+                    raise DelegationError(exc.code, str(exc)) from exc
+                fallback_name = "codex" if selected == "claude-code" else "claude-code"
+                try:
+                    fallback = select_reviewer(
+                        fallback_name,
+                        worker_agent=str(goal_value["worker_agent"]),
+                    )
+                    result = run_reviewer(
+                        fallback,
+                        workspace=root,
+                        prompt=prompt,
+                        criterion_ids=criterion_ids,
+                        timeout_seconds=timeout_seconds,
+                        model=None,
+                        max_budget_usd=max_budget_usd,
+                        skip_git_repo_check=before.kind == "filesystem",
+                    )
+                except ReviewerError as fallback_error:
+                    raise DelegationError(
+                        "reviewer_fallback_failed",
+                        f"auto reviewers failed ({selected}: {exc.code}; "
+                        f"{fallback_name}: {fallback_error.code})",
+                    ) from fallback_error
+                adapter_reason_codes.extend(("preferred_reviewer_unavailable", exc.code))
         after = workspace_snapshot(
             root,
             command_timeout_seconds=180,
@@ -517,6 +556,18 @@ def review_goal(
         verdict = "indeterminate"
         reason_codes.append("workspace_mutation_monitor_unavailable")
     worker_agent = str(goal_value["worker_agent"])
+    reviewer_document: dict[str, Any] = {
+        "agent": result.agent,
+        "model": result.model,
+        "fresh_context": True,
+        "read_only": True,
+        "cross_vendor": (
+            result.agent == "consensus"
+            or worker_agent not in {"unknown", result.agent}
+        ),
+    }
+    if result.members:
+        reviewer_document["members"] = list(result.members)
     receipt: dict[str, Any] = {
         "schema": REVIEW_SCHEMA,
         "review_id": str(uuid.uuid4()),
@@ -530,13 +581,7 @@ def review_goal(
         "risks": result.output["risks"],
         "recommended_actions": result.output["recommended_actions"],
         "reason_codes": sorted(set(reason_codes)),
-        "reviewer": {
-            "agent": result.agent,
-            "model": result.model,
-            "fresh_context": True,
-            "read_only": True,
-            "cross_vendor": worker_agent not in {"unknown", result.agent},
-        },
+        "reviewer": reviewer_document,
         "confidence": {
             "criteria_source": goal_value["criteria_source"],
             "semantic_verdict_is_ground_truth": False,
@@ -591,6 +636,25 @@ def _load_latest_review(directory: Path) -> dict[str, Any] | None:
     ):
         raise DelegationError("invalid_review_state", "latest review values are invalid")
     return value
+
+
+def load_latest_review(
+    workspace: str | Path,
+    goal_id: str,
+    *,
+    state_root: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Load the integrity-checked latest review bound to one goal."""
+
+    root = resolve_workspace(workspace)
+    goal = load_goal(root, goal_id, state_root=state_root)
+    review = _load_latest_review(_goal_directory(root, goal_id, state_root))
+    if review is not None and (
+        review.get("goal_id") != goal["goal_id"]
+        or review.get("goal_sha256") != goal["goal_sha256"]
+    ):
+        raise DelegationError("invalid_review_state", "latest review is bound to another goal")
+    return dict(review) if review is not None else None
 
 
 def delegation_inbox(

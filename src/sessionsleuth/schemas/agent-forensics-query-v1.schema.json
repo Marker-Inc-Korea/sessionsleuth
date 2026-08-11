@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:agent-forensics-query:v1",
+  "title": "SessionSleuth agent forensics query v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generated_at", "source_graph_sha256", "query", "nodes", "edges", "counts"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.agent-forensics-query.v1"},
+    "generated_at": {"type": "string", "minLength": 1},
+    "source_graph_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node_types", "statuses", "predicates", "related_to", "open_requirements"],
+      "properties": {
+        "node_types": {"type": "array", "items": {"type": "string"}},
+        "statuses": {"type": "array", "items": {"type": "string"}},
+        "predicates": {"type": "array", "items": {"type": "string"}},
+        "related_to": {"type": ["string", "null"]},
+        "open_requirements": {"type": "boolean"}
+      }
+    },
+    "nodes": {"type": "array", "maxItems": 50000, "items": {"type": "object"}},
+    "edges": {"type": "array", "maxItems": 100000, "items": {"type": "object"}},
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodes", "edges"],
+      "properties": {
+        "nodes": {"type": "integer", "minimum": 0},
+        "edges": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

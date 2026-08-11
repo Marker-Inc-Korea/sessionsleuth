@@ -254,14 +254,17 @@ workspace reviewer는 9개에 직접 근거를 찾았지만 현재 상태에 결
 6. 신뢰 범위: PASS를 정답으로 부르지 않고 기계적·의미·사람 판단을 분리한다.
 7. 다음 검증: 2주 dogfood로 누락 포착률, 재수정률, 비용과 시간을 측정한다.
 
-## 다음 개발 우선순위
+## 다음 측정·운영 우선순위
 
-1. 실작업 세션 cohort에서 요구사항 누락·대체 판정 정확도와 사용자 수정률을
-   측정하는 calibration harness;
+0.9.0에서 사람 라벨 검토를 강제하는 calibration harness, 여러 저장소 inbox를
+합치는 dashboard, Codex·Claude 합의 검토, 작업공간 기반 원클릭 검증을 구현했습니다.
+다음 우선순위는 기능 존재가 아니라 실제 사용 근거를 만드는 것입니다.
+
+1. 실작업 세션 cohort에서 요구사항 누락·대체 판정 정확도와 사용자 수정률 측정;
 2. 자동 assurance의 실제 false-pass, 반복 수정 성공률, 지연과 비용 측정;
-3. 여러 저장소 inbox를 합치는 사용자 단위 dashboard;
-4. 실제 작업 cohort의 익명 집계와 reviewer 불일치 평가;
-5. high-risk 목표에는 사람 승인 없이는 닫히지 않는 정책 gate.
+3. reviewer 불일치 사례의 원인 분류와 고위험 작업 합의 정책 보정;
+4. Codex·Claude 업데이트 후 다중 표본 compatibility 결과 축적;
+5. high-risk 목표에는 사람 승인 없이는 닫히지 않는 정책 gate 검토.
 
 제한된 자동 repair 흐름은 구현됐지만, 모델이 복원한 ledger와 reviewer 판정을
 얼마나 신뢰할 수 있는지는 별도의 실작업 cohort 근거가 필요합니다. 다음 단계의

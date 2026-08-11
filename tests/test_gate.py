@@ -7,7 +7,11 @@ from typing import Any
 import pytest
 
 from sessionsleuth.gate_policy import write_suggested_policy
-from sessionsleuth.gate_state import latest_receipt
+from sessionsleuth.gate_state import (
+    StateError,
+    latest_receipt,
+    workspace_locator_sha256,
+)
 from sessionsleuth.hooks import handle_hook
 
 
@@ -184,6 +188,7 @@ def test_nice_wrapped_configured_validation_satisfies_gate(tmp_path: Path) -> No
     receipt = latest_receipt(workspace, root=state)
     assert receipt is not None
     assert receipt["evidence"]["successful_validation_count"] == 1
+    assert receipt["evidence"]["successful_check_ids"] == ["python-tests"]
 
 
 def test_fresh_pass_allows_but_later_edit_invalidates_it(tmp_path: Path) -> None:
@@ -341,6 +346,22 @@ def test_gate_receipt_matches_public_schema(tmp_path: Path) -> None:
     receipt = latest_receipt(workspace, root=state)
 
     jsonschema.validate(receipt, load_schema("gate-receipt"))
+    assert receipt is not None and len(receipt["receipt_sha256"]) == 64
+
+
+def test_gate_receipt_digest_rejects_tampering(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    state = tmp_path / "state"
+    _start(workspace, state)
+    _stop(workspace, state)
+    workspace_state = state / workspace_locator_sha256(workspace)
+    receipt_path = next(workspace_state.glob("*/latest-receipt.json"))
+    value = json.loads(receipt_path.read_text(encoding="utf-8"))
+    value["verdict"] = "pass" if value["verdict"] != "pass" else "block"
+    receipt_path.write_text(json.dumps(value), encoding="utf-8")
+
+    with pytest.raises(StateError, match="digest verification failed"):
+        latest_receipt(workspace, root=state)
 
 
 def test_advisory_mode_warns_without_blocking(tmp_path: Path) -> None:

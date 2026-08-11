@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -88,6 +89,25 @@ def _canonical(value: Mapping[str, Any]) -> bytes:
         separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")
+
+
+def _gate_receipt_sha256(value: Mapping[str, Any]) -> str:
+    body = dict(value)
+    body.pop("receipt_sha256", None)
+    return hashlib.sha256(
+        b"sessionsleuth-gate-receipt-v1\0" + _canonical(body)
+    ).hexdigest()
+
+
+def gate_receipt_integrity(value: Mapping[str, Any]) -> str:
+    """Classify a receipt as verified, legacy-unverified, or invalid."""
+
+    digest = value.get("receipt_sha256")
+    if digest is None:
+        return "legacy_unverified"
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return "invalid"
+    return "verified" if hmac.compare_digest(digest, _gate_receipt_sha256(value)) else "invalid"
 
 
 def resolve_workspace(cwd: str | Path) -> Path:
@@ -1056,6 +1076,7 @@ class EvidenceLedger:
                     "commands_stored": False,
                 },
             }
+            receipt["receipt_sha256"] = _gate_receipt_sha256(receipt)
             _atomic_private_json(self.receipt_path, receipt)
             return verdict, block_count, receipt
 
@@ -1085,4 +1106,37 @@ def latest_receipt(
     value = _read_json_file(path, maximum=512 * 1024)
     if value.get("schema") != RECEIPT_SCHEMA:
         raise StateError("invalid_receipt", "latest receipt schema is unsupported")
+    if (
+        value.get("verdict") not in {"pass", "advisory", "block", "needs_review"}
+        or value.get("agent") not in {"claude-code", "codex"}
+        or not isinstance(value.get("created_at"), str)
+        or not isinstance(value.get("reason_codes"), list)
+        or any(not isinstance(item, str) for item in value.get("reason_codes", []))
+        or not isinstance(value.get("missing_check_ids"), list)
+        or any(not isinstance(item, str) for item in value.get("missing_check_ids", []))
+        or not isinstance(value.get("evidence"), Mapping)
+        or not isinstance(value.get("privacy"), Mapping)
+    ):
+        raise StateError("invalid_receipt", "latest receipt values are invalid")
+    hash_fields = (
+        "workspace_sha256",
+        "session_sha256",
+        "policy_sha256",
+        "evidence_cycle_sha256",
+    )
+    if any(
+        not isinstance(value.get(field), str)
+        or re.fullmatch(r"[0-9a-f]{64}", str(value.get(field))) is None
+        for field in hash_fields
+    ):
+        raise StateError("invalid_receipt", "latest receipt hashes are invalid")
+    if value["workspace_sha256"] != workspace_sha256 or value["session_sha256"] != path.parent.name:
+        raise StateError("invalid_receipt", "latest receipt is bound to another state directory")
+    successful_check_ids = value["evidence"].get("successful_check_ids", [])
+    if not isinstance(successful_check_ids, list) or any(
+        not isinstance(item, str) for item in successful_check_ids
+    ):
+        raise StateError("invalid_receipt", "latest receipt check IDs are invalid")
+    if gate_receipt_integrity(value) == "invalid":
+        raise StateError("invalid_receipt", "latest receipt digest verification failed")
     return value

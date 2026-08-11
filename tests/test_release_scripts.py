@@ -5,6 +5,24 @@ from scripts.build_release_manifest import main as manifest_main
 from scripts.build_sbom import build_sbom
 from scripts.check_public_hygiene import scan
 from scripts.check_version import main as version_main
+from scripts.check_wheel import REQUIRED as REQUIRED_WHEEL_FILES
+
+
+def test_wheel_contract_includes_current_release_features() -> None:
+    assert {
+        "sessionsleuth/ontology.py",
+        "sessionsleuth/schemas/agent-forensics-ontology-v1.schema.json",
+        "sessionsleuth/schemas/agent-forensics-query-v1.schema.json",
+        "sessionsleuth/calibration.py",
+        "sessionsleuth/compatibility.py",
+        "sessionsleuth/current_workflow.py",
+        "sessionsleuth/dashboard.py",
+        "sessionsleuth/schemas/calibration-report-v1.schema.json",
+        "sessionsleuth/schemas/calibration-suite-v1.schema.json",
+        "sessionsleuth/schemas/compatibility-v1.schema.json",
+        "sessionsleuth/schemas/dashboard-v1.schema.json",
+        "sessionsleuth/schemas/verify-current-v1.schema.json",
+    } <= REQUIRED_WHEEL_FILES
 
 
 def test_public_hygiene_detects_private_paths_and_misplaced_logs(tmp_path: Path) -> None:
@@ -80,6 +98,6 @@ def test_release_manifest_rejects_symlink_artifact(tmp_path: Path, monkeypatch) 
 
 
 def test_release_version_matches_tag_and_package_metadata(monkeypatch) -> None:
-    monkeypatch.setattr("sys.argv", ["check_version.py", "v0.8.0"])
+    monkeypatch.setattr("sys.argv", ["check_version.py", "v0.10.0"])
 
     assert version_main() == 0

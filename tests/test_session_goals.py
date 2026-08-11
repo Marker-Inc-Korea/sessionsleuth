@@ -313,6 +313,41 @@ def test_audit_session_cli_uses_separate_workspace_and_source(
     assert "[ACTIVE / PASS] R2" in output
 
 
+def test_verify_current_cli_runs_end_to_end_with_explicit_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    workspace = _workspace(tmp_path)
+    source = _session(tmp_path / "session.jsonl")
+    state = tmp_path / "state"
+    _, counter = _configure_fake_codex(tmp_path, monkeypatch)
+
+    exit_code = main(
+        [
+            "verify-current",
+            "--workspace",
+            str(workspace),
+            "--source",
+            str(source),
+            "--extractor",
+            "codex",
+            "--reviewer",
+            "codex",
+            "--timeout",
+            "30",
+            "--state-dir",
+            str(state),
+        ]
+    )
+
+    assert exit_code == EXIT_OK
+    assert counter.read_text(encoding="utf-8") == "2"
+    output = capsys.readouterr().out
+    assert "Session selection: explicit" in output
+    assert "Session audit: PASS" in output
+
+
 def test_audit_session_cli_resolves_current_codex_thread(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

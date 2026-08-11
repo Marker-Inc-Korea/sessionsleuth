@@ -47,8 +47,14 @@ read-only tools. Every hook mode is optional and requires explicit local setup.
 | Reliability review | Detects missing validation, unsupported completion claims, failed retries, ambiguous or unpaired calls, and partial acquisition |
 | Independent goal review | Evaluates explicit completion criteria for a bounded Git or non-Git workspace in a fresh Codex or Claude Code context |
 | Conversation-to-work audit | Recovers cited requirements from ordered session artifacts and verifies the active set without asking the user to rewrite the goal |
+| One-command current verification | Matches the active thread or a recent session whose recorded workspace is the selected project, then runs the complete audit workflow |
+| Cross-vendor consensus | Runs both Codex and Claude Code reviewers and converts any criterion disagreement to `indeterminate` instead of silently choosing one |
 | Automatic assurance loop | Tracks user turns and subagent completion structurally, runs mechanical checks first, then blocks Stop on a failed or indeterminate independent session audit |
 | Delegation inbox | Keeps verified, failed, indeterminate, and pending goals visible across agent sessions |
+| Multi-project dashboard | Aggregates inbox, gate, and latest session-audit state for explicitly selected workspaces without showing raw paths by default |
+| Agent-forensics ontology | Connects workspaces, sessions, versioned requirements, evidence, reviews, snapshots, and gate receipts in a deterministic privacy-preserving graph |
+| Calibration harness | Scores human-labelled real-task cohorts for requirement status accuracy, active recall, false-pass, indeterminate, latency, and cost |
+| Format compatibility sampling | Checks bounded recent Codex and Claude Code samples against a minimum parser-coverage policy |
 | Native completion gate | Connects directly to Claude Code and Codex `Stop` and tool-result hooks without asking the model to judge itself |
 | State-bound evidence | Binds Git checks to HEAD and diff content; review can instead bind a bounded non-Git final-state filesystem digest |
 | Policy change replay | Recalculates mode and retry outcomes over bounded private ledger cohorts without reconstructing omitted paths or commands |
@@ -73,9 +79,34 @@ sessionsleuth doctor
 sessionsleuth inspect --last
 ```
 
-Audit an existing conversation and a separate workspace without moving either
-one. The first fresh agent reconstructs the requirement history; a second fresh
-read-only agent verifies the active requirements:
+For the normal case, run one command from any shell. SessionSleuth first uses the
+exact active Codex thread when available. Otherwise it selects the newest recent
+session whose recorded working directory matches the target workspace. It never
+uses the globally newest shared-account session as an unbounded guess.
+
+```bash
+sessionsleuth verify-current --workspace /path/to/project
+```
+
+If the agent's final user message only asked SessionSleuth to run, exclude that
+meta-request explicitly:
+
+```bash
+sessionsleuth verify-current --workspace /path/to/project \
+  --exclude-last-user-message
+```
+
+For sessions started from a broader parent directory, provide the exact source
+instead of accepting an ambiguous match:
+
+```bash
+sessionsleuth verify-current --workspace /path/to/project \
+  --source ~/.codex/sessions/SESSION.jsonl
+```
+
+The lower-level audit command remains available. The first fresh agent
+reconstructs the requirement history; a second fresh read-only agent verifies
+the active requirements:
 
 ```bash
 sessionsleuth audit-session --current --workspace /path/to/project
@@ -125,6 +156,14 @@ usable, but its receipt is labeled `criteria_source=goal-only`. A non-passing
 review exits with status 1; invocation or contract failures exit with status 2
 and leave the goal pending for a retry with `--goal-id`.
 
+For a high-risk review, require both installed providers. Agreement keeps the
+shared verdict; any criterion disagreement becomes `indeterminate` and remains
+open for follow-up:
+
+```bash
+sessionsleuth review --goal-id GOAL_ID --reviewer consensus
+```
+
 Enable the optional native gate for the current repository. Start in advisory
 mode, inspect normal sessions, then explicitly change the policy to `enforce`:
 
@@ -140,13 +179,19 @@ unresolved state stops after a bounded retry count and becomes `NEEDS_REVIEW`.
 
 ```bash
 sessionsleuth setup --agent auto --scope project --mode advisory \
-  --session-audit advisory
+  --session-audit advisory --session-max-retries 2
+
+# Higher-cost cross-vendor assurance:
+sessionsleuth setup --agent auto --scope project --mode advisory \
+  --session-audit advisory --session-reviewer consensus \
+  --session-max-retries 2
 ```
 
-This option can make two provider-backed agent calls at Stop: one fresh
-requirement historian and one separate read-only workspace reviewer. It is off
-by default. Review [Privacy](docs/PRIVACY.md) and begin with advisory mode before
-considering `--session-audit enforce`.
+This option normally makes two provider-backed agent calls at Stop: one fresh
+requirement historian and one separate read-only workspace reviewer. Consensus
+mode makes three calls by adding the other provider as a second reviewer. It is
+off by default. Review [Privacy](docs/PRIVACY.md) and begin with advisory mode
+before considering `--session-audit enforce`.
 
 `setup` creates a strict `.sessionsleuth/policy.json` when one does not exist
 and merges SessionSleuth handlers into `.claude/settings.json` and/or
@@ -219,11 +264,53 @@ sessionsleuth schema gate-policy-replay
 See [Gate Policy Replay](docs/POLICY_REPLAY.md) for exactness boundaries and
 cohort interpretation.
 
+Aggregate explicitly selected projects. Paths stay omitted unless
+`--show-paths` is supplied; use `--fail-on-open` only when the dashboard should
+act as a CI-style gate:
+
+```bash
+sessionsleuth dashboard --workspace ../api --workspace ../web
+sessionsleuth dashboard --workspace ../api --workspace ../web \
+  --format html --output sessionsleuth-dashboard.html
+```
+
+Build an evidence graph across selected projects, then query failed,
+indeterminate, or otherwise open requirements without invoking another model:
+
+```bash
+sessionsleuth ontology build --workspace ../api --workspace ../web \
+  --output agent-forensics.json
+sessionsleuth ontology query agent-forensics.json --open-requirements
+sessionsleuth schema agent-forensics-ontology
+sessionsleuth schema agent-forensics-query
+```
+
+Goal, requirement, review, evidence-reference, session-ID, source-name, and path
+text are omitted by default. `--include-content` and `--show-paths` are separate
+explicit disclosures. See [AI Agent Forensics Ontology](docs/ONTOLOGY.md).
+
+Build a labelling template from completed session-audit receipts, replace every
+generated label with an independent human judgement, remove the
+`*_review_required` markers, and score the cohort thresholds:
+
+```bash
+sessionsleuth calibrate template audit-*.json \
+  --suite-id team-real-tasks-v1 --output cohort.json
+sessionsleuth calibrate score cohort.json --output calibration-report.json
+sessionsleuth schema calibration-suite
+sessionsleuth schema calibration-report
+```
+
+Generated labels deliberately cannot be scored before human review. See
+[Calibration](docs/CALIBRATION.md) for source-anchor labels, metrics, and sample
+size limits.
+
 Review an existing pending goal with a specific provider:
 
 ```bash
 sessionsleuth review --goal-id GOAL_ID --reviewer claude
 sessionsleuth review --goal-id GOAL_ID --reviewer codex
+sessionsleuth review --goal-id GOAL_ID --reviewer consensus
 sessionsleuth schema delegation-review
 sessionsleuth schema session-audit
 ```
@@ -304,7 +391,15 @@ sessionsleuth rules --format json
 
 These are local implementation artifacts, not vendor-stable public APIs.
 `sessionsleuth doctor` checks the newest local artifacts against the installed
-adapters. A schema change can require a SessionSleuth update. See
+adapters. Use bounded multi-sample compatibility checks in release or scheduled
+jobs:
+
+```bash
+sessionsleuth compatibility --sample-count 5 --minimum-coverage 0.8
+sessionsleuth compatibility --agent codex --fail-on-partial --format json
+```
+
+A schema change can require a SessionSleuth update. See
 [Supported Formats](docs/SUPPORTED_FORMATS.md).
 
 ## Why The Gate Is Different
@@ -377,6 +472,14 @@ behavior are measured on a broader developer cohort. None of these labels
 claims that a model verdict, finding, or gate receipt is externally validated
 ground truth.
 
+The calibration harness now makes those measurements reproducible, but the
+repository does not ship a representative real-user cohort or claim that its
+qualification thresholds have been met.
+
+The agent-forensics ontology is also experimental. It provides a deterministic
+JSON graph and provenance contract, not OWL/RDF reasoning or proof that an LLM's
+recovered requirement and verdict are correct.
+
 ## Documentation
 
 | Document | Purpose |
@@ -385,6 +488,8 @@ ground truth.
 | [Completion Gate](docs/GATE.md) | Native setup, policy, verdicts, evidence ledger, and operational limits |
 | [Delegation Review](docs/DELEGATION_REVIEW.md) | Goal contracts, fresh reviewers, inbox workflow, privacy, and confidence boundaries |
 | [Session Audit](docs/SESSION_AUDIT.md) | Requirement recovery, two-agent verification, Skill usage, and trust boundaries |
+| [Calibration](docs/CALIBRATION.md) | Human-labelled cohort format, metrics, thresholds, and interpretation |
+| [Agent Forensics Ontology](docs/ONTOLOGY.md) | Cross-session evidence graph, vocabulary, privacy defaults, and limits |
 | [Korean Product Brief](docs/PRODUCT_BRIEF.ko.md) | Development rationale, user scenario, differentiation, demo, and rollout criteria |
 | [Policy Replay](docs/POLICY_REPLAY.md) | Bounded cohort replay and explicit indeterminate boundaries |
 | [CI Evidence](docs/CI_EVIDENCE.md) | Commit-bound CI trust, verification, receipts, and provider setup |

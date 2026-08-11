@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import stat
 import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
@@ -15,6 +16,7 @@ from typing import Any, Literal
 from .delegation import DelegationError, create_goal, review_goal
 from .gate_state import (
     ensure_private_directory,
+    read_bounded_json,
     resolve_workspace,
     state_home,
     workspace_capture,
@@ -40,6 +42,8 @@ MAX_SESSION_TRANSCRIPT_BYTES = 1536 * 1024
 MAX_ACTIVE_REQUIREMENTS = 32
 MAX_ASSISTANT_CONTEXT_PER_USER = 2
 MAX_EXCLUDED_CONTROL_MESSAGES = 128
+MAX_SESSION_AUDIT_BYTES = 8 * 1024 * 1024
+MAX_SESSION_AUDITS = 1000
 
 
 class SessionAuditError(ValueError):
@@ -682,6 +686,94 @@ def _persist_audit(
     )
     audits = ensure_private_directory(workspace_state / "session-audits")
     write_private_json(audits / f"{audit['audit_id']}.json", audit)
+
+
+def _validate_session_audit(
+    value: Mapping[str, Any],
+    *,
+    workspace_sha256: str | None = None,
+) -> dict[str, Any]:
+    if value.get("schema") != SESSION_AUDIT_SCHEMA:
+        raise SessionAuditError("invalid_session_audit", "session audit schema is unsupported")
+    digest = value.get("audit_sha256")
+    body = dict(value)
+    body.pop("audit_sha256", None)
+    if digest != _document_sha256(body):
+        raise SessionAuditError("invalid_session_audit", "session audit digest verification failed")
+    if workspace_sha256 is not None and value.get("workspace_locator_sha256") != workspace_sha256:
+        raise SessionAuditError("invalid_session_audit", "session audit is bound to another workspace")
+    if (
+        not isinstance(value.get("audit_id"), str)
+        or not isinstance(value.get("created_at"), str)
+        or not isinstance(value.get("workspace_locator_sha256"), str)
+        or not isinstance(value.get("sources"), list)
+        or not isinstance(value.get("ledger"), Mapping)
+        or not isinstance(value.get("goal"), Mapping)
+        or not isinstance(value.get("review"), Mapping)
+        or value.get("verdict") not in {"pass", "fail", "indeterminate"}
+    ):
+        raise SessionAuditError("invalid_session_audit", "session audit values are invalid")
+    requirements = value["ledger"].get("requirements")
+    if not isinstance(requirements, list) or len(requirements) > MAX_ACTIVE_REQUIREMENTS:
+        raise SessionAuditError("invalid_session_audit", "session audit requirements are invalid")
+    return dict(value)
+
+
+def load_session_audit(
+    path: str | Path,
+    *,
+    workspace: str | Path | None = None,
+) -> dict[str, Any]:
+    """Load one bounded, non-symlink session audit and verify its digest."""
+
+    candidate = Path(path).expanduser()
+    try:
+        metadata = candidate.lstat()
+    except OSError as exc:
+        raise SessionAuditError("session_audit_not_found", "session audit was not found") from exc
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        raise SessionAuditError("unsafe_session_audit", "session audit must be a regular file")
+    try:
+        value = read_bounded_json(candidate, maximum=MAX_SESSION_AUDIT_BYTES)
+    except ValueError as exc:
+        raise SessionAuditError("invalid_session_audit", "session audit could not be read safely") from exc
+    expected_workspace = (
+        workspace_locator_sha256(resolve_workspace(workspace))
+        if workspace is not None
+        else None
+    )
+    return _validate_session_audit(value, workspace_sha256=expected_workspace)
+
+
+def discover_session_audits(
+    workspace: str | Path,
+    *,
+    state_root: str | Path | None = None,
+) -> tuple[dict[str, Any], ...]:
+    """Return every integrity-checked audit currently stored for a workspace."""
+
+    root = resolve_workspace(workspace)
+    workspace_sha256 = workspace_locator_sha256(root)
+    directory = state_home(state_root) / workspace_sha256 / "session-audits"
+    try:
+        metadata = directory.lstat()
+    except FileNotFoundError:
+        return ()
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise SessionAuditError("unsafe_session_audit_state", "session audit state is unsafe")
+    paths: list[Path] = []
+    for path in directory.iterdir():
+        try:
+            item = path.lstat()
+        except OSError:
+            continue
+        if stat.S_ISREG(item.st_mode) and not stat.S_ISLNK(item.st_mode) and path.suffix == ".json":
+            paths.append(path)
+        if len(paths) > MAX_SESSION_AUDITS:
+            raise SessionAuditError("session_audit_limit_exceeded", "session audit state exceeds its bound")
+    audits = [load_session_audit(path, workspace=root) for path in paths]
+    audits.sort(key=lambda item: (str(item.get("created_at")), str(item.get("audit_id"))))
+    return tuple(audits)
 
 
 def audit_sessions(

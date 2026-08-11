@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:calibration-report:v1",
+  "title": "SessionSleuth calibration report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generated_at", "suite_id", "qualified", "thresholds", "threshold_failures", "metrics", "cases", "scope", "report_sha256"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.calibration-report.v1"},
+    "generated_at": {"type": "string"},
+    "suite_id": {"type": "string"},
+    "qualified": {"type": "boolean"},
+    "thresholds": {"type": "object"},
+    "threshold_failures": {"type": "array", "items": {"type": "string"}},
+    "metrics": {"type": "object"},
+    "cases": {"type": "array", "items": {"type": "object"}},
+    "scope": {"type": "string"},
+    "report_sha256": {"$ref": "#/$defs/sha256"}
+  },
+  "$defs": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+}

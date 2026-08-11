@@ -62,6 +62,22 @@ def test_session_audit_policy_is_opt_in_and_strict(tmp_path: Path) -> None:
         load_policy(tmp_path)
 
 
+def test_session_audit_policy_supports_consensus_and_retry_bound(
+    tmp_path: Path,
+) -> None:
+    _path, policy, changed = write_suggested_policy(
+        tmp_path,
+        mode="advisory",
+        session_audit_mode="advisory",
+        session_audit_reviewer="consensus",
+        session_audit_max_retries=3,
+    )
+
+    assert changed is True
+    assert policy.session_audit.reviewer == "consensus"
+    assert policy.session_audit.max_retries == 3
+
+
 def test_policy_command_matching_uses_argv_prefix_not_regex(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
     (tmp_path / "tests").mkdir()
