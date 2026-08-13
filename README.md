@@ -28,6 +28,9 @@ addresses these problems through four separate trust paths:
 - **Session audit** uses a fresh model to recover active, superseded, and
   cancelled requirements from existing conversations, then sends only the
   active set to a separate fresh workspace reviewer.
+- **Requirement-to-Proof** keeps that active set intact while attaching safe,
+  deterministic file assertions or project-policy check IDs and producing a
+  workspace-bound proof receipt.
 
 Forensic mode and the default deterministic gate require no SDK, proxy, model
 call, cloud account, daemon, or telemetry backend. Delegation review and session
@@ -47,6 +50,7 @@ read-only tools. Every hook mode is optional and requires explicit local setup.
 | Reliability review | Detects missing validation, unsupported completion claims, failed retries, ambiguous or unpaired calls, and partial acquisition |
 | Independent goal review | Evaluates explicit completion criteria for a bounded Git or non-Git workspace in a fresh Codex or Claude Code context |
 | Conversation-to-work audit | Recovers cited requirements from ordered session artifacts and verifies the active set without asking the user to rewrite the goal |
+| Requirement-to-Proof receipts | Maps every recovered active requirement to bounded file evidence or an existing policy check; missing proof remains `indeterminate` |
 | One-command current verification | Matches the active thread or a recent session whose recorded workspace is the selected project, then runs the complete audit workflow |
 | Cross-vendor consensus | Runs both Codex and Claude Code reviewers and converts any criterion disagreement to `indeterminate` instead of silently choosing one |
 | Automatic assurance loop | Tracks user turns and subagent completion structurally, runs mechanical checks first, then blocks Stop on a failed or indeterminate independent session audit |
@@ -77,8 +81,31 @@ Python 3.10 or newer is required. The runtime has no third-party dependencies.
 git clone https://github.com/Marker-Inc-Korea/sessionsleuth.git
 cd sessionsleuth
 python -m pip install .
+sessionsleuth demo
 sessionsleuth doctor
 sessionsleuth inspect --last
+```
+
+`demo` is a synthetic local example. It calls no model or network service and
+shows one passed requirement, one buried missing requirement, and one
+requirement that stays `indeterminate` because it has no machine-checkable
+proof.
+
+From a project you want to monitor, preview the advisory setup and then install
+the native hooks. Existing agent settings are retained and backed up before a
+real change:
+
+```bash
+cd /path/to/project
+sessionsleuth init --agent auto --dry-run
+sessionsleuth init --agent auto
+```
+
+`init` leaves provider-backed semantic session audit off by default. Enable it
+only after reviewing the privacy, latency, and cost implications:
+
+```bash
+sessionsleuth init --agent auto --session-audit advisory
 ```
 
 For the normal case, run one command from any shell. SessionSleuth first uses the
@@ -134,6 +161,41 @@ is passed to the semantic reviewer as an explicit constraint and remains visible
 in the receipt.
 See [Session Requirement Audit](docs/SESSION_AUDIT.md).
 For a copy-paste Korean walkthrough, see [TRY_IT_NOW.ko.txt](TRY_IT_NOW.ko.txt).
+
+After a session audit, attach deterministic evidence to its active requirements.
+The source audit is rechecked during verification, so a plan cannot silently
+delete or rewrite an inconvenient active requirement:
+
+```bash
+sessionsleuth proof init --workspace /path/to/project \
+  --output /path/to/proof-plan.json \
+  --proof R1=file_exists:docs/runbook.md \
+  --proof 'R2=file_contains:README.md::sessionsleuth verify-current' \
+  --proof R3=policy_check:python-tests
+
+sessionsleuth proof verify /path/to/proof-plan.json \
+  --workspace /path/to/project
+```
+
+File proofs run by default. A `policy_check` remains `indeterminate` unless the
+operator explicitly permits execution. The command is resolved by ID from the
+workspace's validated `.sessionsleuth/policy.json`; proof plans cannot contain
+arbitrary shell commands:
+
+```bash
+sessionsleuth proof verify /path/to/proof-plan.json \
+  --workspace /path/to/project --run-trusted-policy-checks \
+  --format json --output /path/outside-project/proof-receipt.json
+
+sessionsleuth proof receipt-verify /path/outside-project/proof-receipt.json \
+  --plan /path/to/proof-plan.json --workspace /path/to/project
+```
+
+Requirement-to-Proof does not decide whether a weak file assertion is
+semantically sufficient for a natural-language requirement. The independent
+LLM reviewer still evaluates meaning; proof mappings must be reviewed and owned
+by the user or project policy. See
+[Requirement-to-Proof](docs/REQUIREMENT_PROOF.md).
 
 When the goal is already explicit, run an independent completion review. `auto`
 detects the current worker environment and prefers the other installed agent;
@@ -298,7 +360,7 @@ external to the bundle:
 
 ```bash
 sessionsleuth case build --workspace . --output ../release-case \
-  --artifact wheel=dist/sessionsleuth-0.11.0-py3-none-any.whl \
+  --artifact wheel=dist/sessionsleuth-0.12.0-py3-none-any.whl \
   --artifact sbom=dist/sbom.spdx.json
 sessionsleuth case verify ../release-case --workspace .
 sessionsleuth schema completion-evidence-case

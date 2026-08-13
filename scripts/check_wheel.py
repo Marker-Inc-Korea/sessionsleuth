@@ -14,6 +14,7 @@ REQUIRED = {
     "sessionsleuth/calibration.py",
     "sessionsleuth/compatibility.py",
     "sessionsleuth/evidence_case.py",
+    "sessionsleuth/requirement_proof.py",
     "sessionsleuth/current_workflow.py",
     "sessionsleuth/dashboard.py",
     "sessionsleuth/py.typed",
@@ -38,6 +39,9 @@ REQUIRED = {
     "sessionsleuth/schemas/gate-policy-replay-v1.schema.json",
     "sessionsleuth/schemas/gate-receipt-v1.schema.json",
     "sessionsleuth/schemas/report-v1.schema.json",
+    "sessionsleuth/schemas/requirement-proof-plan-v1.schema.json",
+    "sessionsleuth/schemas/requirement-proof-receipt-v1.schema.json",
+    "sessionsleuth/schemas/requirement-proof-verification-v1.schema.json",
     "sessionsleuth/schemas/session-audit-v1.schema.json",
     "sessionsleuth/schemas/verify-current-v1.schema.json",
 }

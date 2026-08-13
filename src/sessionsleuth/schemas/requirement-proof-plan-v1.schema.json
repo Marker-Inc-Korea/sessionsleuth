@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:requirement-proof-plan:v1",
+  "title": "SessionSleuth requirement proof plan v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "source_audit", "workspace_locator_sha256", "requirements"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.requirement-proof-plan.v1"},
+    "source_audit": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["audit_id", "audit_sha256"],
+          "properties": {
+            "audit_id": {"type": "string", "minLength": 1, "maxLength": 128},
+            "audit_sha256": {"$ref": "#/$defs/sha256"}
+          }
+        }
+      ]
+    },
+    "workspace_locator_sha256": {"$ref": "#/$defs/sha256"},
+    "requirements": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 32,
+      "propertyNames": {"pattern": "^R[1-9][0-9]?$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "acceptance_criteria", "proofs"],
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "maxLength": 4000},
+          "acceptance_criteria": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {"type": "string", "minLength": 1, "maxLength": 1000}
+          },
+          "proofs": {
+            "type": "object",
+            "maxProperties": 128,
+            "propertyNames": {"pattern": "^P[1-9][0-9]{0,2}$"},
+            "additionalProperties": {"$ref": "#/$defs/proof"}
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^(?!/)(?!.*\\\\)(?!.*//)(?!\\.\\.?(?:/|$))(?!.*?/\\.\\.?(?:/|$))(?!.*\\/$).+$"
+    },
+    "proof": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path"],
+          "properties": {
+            "kind": {"enum": ["file_exists", "file_absent"]},
+            "path": {"$ref": "#/$defs/path"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path", "literal"],
+          "properties": {
+            "kind": {"const": "file_contains"},
+            "path": {"$ref": "#/$defs/path"},
+            "literal": {"type": "string", "minLength": 1, "maxLength": 4096}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "check_id"],
+          "properties": {
+            "kind": {"const": "policy_check"},
+            "check_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}
+          }
+        }
+      ]
+    }
+  }
+}

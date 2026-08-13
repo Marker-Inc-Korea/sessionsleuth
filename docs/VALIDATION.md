@@ -222,7 +222,7 @@ case before goal creation. This validates the deterministic contracts, not the
 semantic adequacy of a review or test suite. Distribution and installed-wheel
 qualification are recorded separately after the release artifacts are built.
 
-The final local distribution qualification also passed Ruff, strict mypy,
+The 0.11.0 final local distribution qualification also passed Ruff, strict mypy,
 version consistency, public-hygiene scanning over 139 files, source compilation,
 isolated sdist/wheel builds, a 71-entry wheel-content contract, and installation
 into a fresh virtual environment. The installed wheel built and verified an
@@ -238,6 +238,20 @@ based the verdict on implementation and test-source evidence. The separately
 executed 183-test run is deterministic operator evidence, not proof supplied by
 the LLM or by the artifact labels. This dogfood result demonstrates adapter and
 evidence-flow operability, not semantic-review accuracy.
+
+The 0.12.0 local qualification passed 204 tests together with Ruff, strict
+mypy, version consistency, and public-hygiene scanning over 150 files. The
+Requirement-to-Proof suite covers schema validation, exact source-audit lineage,
+active-requirement omission and rewrite rejection, path traversal, symlink,
+parent-replacement race and unavailable-monitor handling, explicit policy-check
+execution, CLI exit codes, recomputed-digest rejection for malformed receipts,
+and a four-case public deterministic smoke cohort.
+An isolated source and wheel build passed the 76-entry wheel contract; the
+rebuilt source distribution also contains the benchmark script and its JSON
+cohort. A fresh wheel installation reported version 0.12.0 and ran
+`sessionsleuth demo` successfully. These checks validate deterministic
+contracts and packaging, not proof-mapping sufficiency or LLM
+requirement-recovery accuracy.
 
 The 0.8.0 local qualification passed 153 tests together with Ruff, mypy,
 public-hygiene scanning, sdist and wheel builds, an installed-wheel CLI smoke

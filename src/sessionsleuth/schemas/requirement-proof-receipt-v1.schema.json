@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:requirement-proof-receipt:v1",
+  "title": "SessionSleuth requirement proof receipt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "created_at",
+    "plan_sha256",
+    "workspace_locator_sha256",
+    "workspace",
+    "policy",
+    "requirements",
+    "summary",
+    "verdict",
+    "receipt_sha256"
+  ],
+  "properties": {
+    "schema": {"const": "sessionsleuth.requirement-proof-receipt.v1"},
+    "created_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z$"
+    },
+    "plan_sha256": {"$ref": "#/$defs/sha256"},
+    "workspace_locator_sha256": {"$ref": "#/$defs/sha256"},
+    "workspace": {
+      "oneOf": [
+        {"$ref": "#/$defs/stableWorkspace"},
+        {"$ref": "#/$defs/unstableWorkspace"}
+      ]
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "source", "trusted_checks_executed"],
+      "properties": {
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "source": {"enum": ["file", "default"]},
+        "trusted_checks_executed": {"type": "boolean"}
+      }
+    },
+    "requirements": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 32,
+      "propertyNames": {"pattern": "^R[1-9][0-9]?$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["verdict", "proofs"],
+        "properties": {
+          "verdict": {"$ref": "#/$defs/verdict"},
+          "proofs": {
+            "type": "object",
+            "maxProperties": 128,
+            "propertyNames": {"pattern": "^P[1-9][0-9]{0,2}$"},
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "target", "verdict", "reason_code"],
+              "properties": {
+                "kind": {"enum": ["file_exists", "file_absent", "file_contains", "policy_check"]},
+                "target": {"type": "string", "minLength": 1, "maxLength": 512},
+                "verdict": {"$ref": "#/$defs/verdict"},
+                "reason_code": {"type": "string", "minLength": 1, "maxLength": 128},
+                "evidence": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": ["string", "integer", "number", "boolean", "null"]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pass", "fail", "indeterminate", "total"],
+      "properties": {
+        "pass": {"type": "integer", "minimum": 0},
+        "fail": {"type": "integer", "minimum": 0},
+        "indeterminate": {"type": "integer", "minimum": 0},
+        "total": {"type": "integer", "minimum": 1, "maximum": 32}
+      }
+    },
+    "verdict": {"$ref": "#/$defs/verdict"},
+    "receipt_sha256": {"$ref": "#/$defs/sha256"}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "verdict": {"enum": ["pass", "fail", "indeterminate"]},
+    "mutationMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["available", "changed", "watched_directories", "reason"],
+      "properties": {
+        "available": {"type": "boolean"},
+        "changed": {"type": "boolean"},
+        "watched_directories": {"type": "integer", "minimum": 0},
+        "reason": {"type": ["string", "null"]}
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sha256", "complete", "changed_entries"],
+      "properties": {
+        "kind": {"type": "string"},
+        "sha256": {
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/sha256"}
+          ]
+        },
+        "complete": {"type": "boolean"},
+        "changed_entries": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "stableSnapshot": {
+      "allOf": [
+        {"$ref": "#/$defs/snapshot"},
+        {
+          "properties": {
+            "sha256": {"$ref": "#/$defs/sha256"},
+            "complete": {"const": true}
+          }
+        }
+      ]
+    },
+    "stableWorkspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stable", "snapshot", "mutation_monitor"],
+      "properties": {
+        "stable": {"const": true},
+        "snapshot": {"$ref": "#/$defs/stableSnapshot"},
+        "mutation_monitor": {
+          "allOf": [
+            {"$ref": "#/$defs/mutationMonitor"},
+            {
+              "properties": {
+                "available": {"const": true},
+                "changed": {"const": false}
+              }
+            }
+          ]
+        }
+      }
+    },
+    "unstableWorkspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stable", "before", "after", "mutation_monitor"],
+      "properties": {
+        "stable": {"const": false},
+        "before": {"$ref": "#/$defs/snapshot"},
+        "after": {"$ref": "#/$defs/snapshot"},
+        "mutation_monitor": {"$ref": "#/$defs/mutationMonitor"}
+      }
+    }
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:requirement-proof-verification:v1",
+  "title": "SessionSleuth requirement proof verification v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "verified",
+    "issues",
+    "receipt_digest_verified",
+    "plan_binding_verified",
+    "workspace_binding_verified",
+    "current_workspace_snapshot"
+  ],
+  "properties": {
+    "schema": {"const": "sessionsleuth.requirement-proof-verification.v1"},
+    "verified": {"type": "boolean"},
+    "issues": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 128}
+    },
+    "receipt_digest_verified": {"type": "boolean"},
+    "plan_binding_verified": {"type": ["boolean", "null"]},
+    "workspace_binding_verified": {"type": ["boolean", "null"]},
+    "current_workspace_snapshot": {
+      "oneOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/snapshot"}
+      ]
+    }
+  },
+  "$defs": {
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sha256", "complete", "changed_entries"],
+      "properties": {
+        "kind": {"type": "string"},
+        "sha256": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+          ]
+        },
+        "complete": {"type": "boolean"},
+        "changed_entries": {"type": ["integer", "null"], "minimum": 0}
+      }
+    }
+  }
+}

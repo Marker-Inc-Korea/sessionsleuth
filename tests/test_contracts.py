@@ -34,6 +34,9 @@ def test_bundled_schemas_have_stable_names() -> None:
         "gate-policy-replay",
         "gate-receipt",
         "report",
+        "requirement-proof-plan",
+        "requirement-proof-receipt",
+        "requirement-proof-verification",
         "session-audit",
         "verify-current",
     )

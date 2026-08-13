@@ -44,7 +44,10 @@ jobs:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
         run: python -m pytest
       - name: Run CLI fixture smoke test
-        run: sessionsleuth inspect tests/fixtures/codex_session.jsonl --fail-on critical
+        run: |
+          sessionsleuth demo
+          sessionsleuth inspect tests/fixtures/codex_session.jsonl --fail-on critical
+          python scripts/run_requirement_proof_benchmark.py
 
   package:
     runs-on: ubuntu-24.04
@@ -80,6 +83,10 @@ jobs:
           .wheel-venv/bin/python -m pip install --no-deps dist/*.whl
           .wheel-venv/bin/sessionsleuth --version
           .wheel-venv/bin/sessionsleuth schema report > /dev/null
+          .wheel-venv/bin/sessionsleuth schema requirement-proof-plan > /dev/null
+          .wheel-venv/bin/sessionsleuth schema requirement-proof-receipt > /dev/null
+          .wheel-venv/bin/sessionsleuth schema requirement-proof-verification > /dev/null
+          .wheel-venv/bin/sessionsleuth demo > /dev/null
           .wheel-venv/bin/sessionsleuth inspect \
             tests/fixtures/claude_session.jsonl --format json > /dev/null
       - name: Upload qualified distributions

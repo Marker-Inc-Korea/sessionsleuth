@@ -17,12 +17,22 @@ def test_wheel_contract_includes_current_release_features() -> None:
         "sessionsleuth/compatibility.py",
         "sessionsleuth/current_workflow.py",
         "sessionsleuth/dashboard.py",
+        "sessionsleuth/requirement_proof.py",
         "sessionsleuth/schemas/calibration-report-v1.schema.json",
         "sessionsleuth/schemas/calibration-suite-v1.schema.json",
         "sessionsleuth/schemas/compatibility-v1.schema.json",
         "sessionsleuth/schemas/dashboard-v1.schema.json",
+        "sessionsleuth/schemas/requirement-proof-plan-v1.schema.json",
+        "sessionsleuth/schemas/requirement-proof-receipt-v1.schema.json",
+        "sessionsleuth/schemas/requirement-proof-verification-v1.schema.json",
         "sessionsleuth/schemas/verify-current-v1.schema.json",
     } <= REQUIRED_WHEEL_FILES
+
+
+def test_sdist_manifest_includes_public_requirement_proof_cohort() -> None:
+    manifest = Path("MANIFEST.in").read_text(encoding="utf-8")
+
+    assert "recursive-include benchmarks *.json *.md" in manifest
 
 
 def test_public_hygiene_detects_private_paths_and_misplaced_logs(tmp_path: Path) -> None:
@@ -98,6 +108,6 @@ def test_release_manifest_rejects_symlink_artifact(tmp_path: Path, monkeypatch) 
 
 
 def test_release_version_matches_tag_and_package_metadata(monkeypatch) -> None:
-    monkeypatch.setattr("sys.argv", ["check_version.py", "v0.11.0"])
+    monkeypatch.setattr("sys.argv", ["check_version.py", "v0.12.0"])
 
     assert version_main() == 0

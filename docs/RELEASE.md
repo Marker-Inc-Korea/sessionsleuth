@@ -47,8 +47,8 @@ python scripts/build_release_manifest.py --directory dist \
 sha256sum dist/*
 
 sessionsleuth case build --workspace . --output ../release-case \
-  --artifact wheel=dist/sessionsleuth-0.11.0-py3-none-any.whl \
-  --artifact sdist=dist/sessionsleuth-0.11.0.tar.gz \
+  --artifact wheel=dist/sessionsleuth-0.12.0-py3-none-any.whl \
+  --artifact sdist=dist/sessionsleuth-0.12.0.tar.gz \
   --artifact sbom=dist/sessionsleuth-sbom.cdx.json \
   --artifact manifest=dist/release-manifest.json
 sessionsleuth case verify ../release-case --workspace .

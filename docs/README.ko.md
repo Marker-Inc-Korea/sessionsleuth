@@ -15,6 +15,9 @@ SessionSleuth는 AI 코딩 에이전트의 로컬 세션을 분석하고, 최신
 - **세션 요구사항 감사 모드**는 기존 대화에서 활성·대체·취소된 요청을 새
   모델 문맥으로 복원하고, 활성 요청만 별도의 새 reviewer가 작업폴더와
   대조하게 합니다.
+- **Requirement-to-Proof 모드**는 복원한 활성 요구사항을 삭제하지 못하게
+  원본 감사와 다시 대조하고, 파일 증거나 프로젝트 정책 check ID를 연결해
+  작업공간 상태에 결합된 영수증을 만듭니다.
 
 포렌식과 기본 결정적 완료 게이트에는 별도 SDK, 프록시, 모델 호출, 클라우드
 전송, 데몬이 필요하지 않습니다. 위임 작업 검증과 세션 감사는 이미 설치·인증된
@@ -64,9 +67,22 @@ SessionSleuth는 이를 정규화하고, 각 탐지 결과에 근거 이벤트 I
 git clone https://github.com/Marker-Inc-Korea/sessionsleuth.git
 cd sessionsleuth
 python -m pip install .
+sessionsleuth demo
 sessionsleuth doctor
 sessionsleuth inspect --last --output case-001
 ```
+
+`demo`는 모델이나 네트워크를 호출하지 않는 합성 예제입니다. 실제 프로젝트에서는
+먼저 변경 내용을 확인한 뒤 advisory 훅을 설치할 수 있습니다.
+
+```bash
+cd /path/to/workspace
+sessionsleuth init --agent auto --dry-run
+sessionsleuth init --agent auto
+```
+
+의미 기반 자동 세션 감사는 기본값이 `off`입니다. 비용과 개인정보 전송 범위를
+검토한 뒤 `--session-audit advisory`로 별도 활성화합니다.
 
 기존 대화 전체의 요청을 다시 입력하지 않고 현재 작업 결과와 대조하려면 먼저
 작업폴더만 지정합니다. 활성 Codex가 있으면 정확한 thread를, 일반 터미널에서는
@@ -111,6 +127,27 @@ sessionsleuth inbox
 `INDETERMINATE`입니다. 중대한 목표 모호성은 Python이 의미 판정하지 않고 두 번째
 semantic reviewer의 명시적 constraint로 전달하며 영수증에도 남깁니다. 자세한 내용은
 [세션 요구사항 감사](SESSION_AUDIT.md)를 확인하십시오.
+
+세션 감사 후 활성 요구사항별 결정적 증거를 연결할 수 있습니다.
+
+```bash
+sessionsleuth proof init --workspace /path/to/workspace \
+  --output /path/to/proof-plan.json \
+  --proof R1=file_exists:docs/runbook.md \
+  --proof R2=policy_check:python-tests
+sessionsleuth proof verify /path/to/proof-plan.json \
+  --workspace /path/to/workspace \
+  --format json --output /path/outside-workspace/proof-receipt.json
+sessionsleuth proof receipt-verify /path/outside-workspace/proof-receipt.json \
+  --plan /path/to/proof-plan.json --workspace /path/to/workspace
+```
+
+정책 검사는 사용자가 `--run-trusted-policy-checks`를 명시한 경우에만 실행합니다.
+계획 파일에는 임의 명령을 넣을 수 없고 검증된 정책의 check ID만 참조할 수
+있습니다. 다만 특정 파일 검사가 자연어 요구사항을 충분히 증명하는지는 결정적
+코드가 판단할 수 없으므로 증거 매핑은 사람 또는 조직 정책이 검토해야 하며,
+별도 LLM reviewer의 의미 검증을 대체하지 않습니다. 자세한 내용은
+[Requirement-to-Proof](REQUIREMENT_PROOF.md)를 확인하십시오.
 
 Codex나 Claude Code 작업이 끝난 뒤 맡긴 목적 자체를 검증하려면 다음을
 실행합니다.

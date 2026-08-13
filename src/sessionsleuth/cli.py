@@ -44,6 +44,7 @@ from .delegation import (
     render_review_text,
     review_goal,
 )
+from .demo import render_demo_text, run_demo
 from .discovery import current_codex_session, latest_session
 from .doctor import render_doctor_text, run_doctor
 from .evidence_case import (
@@ -95,7 +96,22 @@ from .reporting import (
     render_markdown,
     render_text,
 )
-from .session_goals import audit_sessions, render_session_audit_text
+from .requirement_proof import (
+    build_proof_plan_from_audit,
+    load_proof_plan,
+    load_proof_receipt,
+    render_proof_plan_text,
+    render_proof_receipt_text,
+    render_proof_verification_text,
+    verify_proof_plan,
+    verify_proof_receipt,
+)
+from .session_goals import (
+    audit_sessions,
+    discover_session_audits,
+    load_session_audit,
+    render_session_audit_text,
+)
 from .storage import load_report, write_output, write_report_bundle
 
 EXIT_OK = 0
@@ -111,6 +127,37 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    demo = subparsers.add_parser(
+        "demo",
+        help="run a fast synthetic missed-requirement demonstration",
+    )
+    demo.add_argument("--format", choices=("text", "json"), default="text")
+
+    initialize = subparsers.add_parser(
+        "init",
+        help="initialize an advisory policy and native agent hooks",
+    )
+    initialize.add_argument(
+        "--agent",
+        choices=("auto", "claude", "claude-code", "codex"),
+        default="auto",
+    )
+    initialize.add_argument("--scope", choices=("project", "user"), default="project")
+    initialize.add_argument("--mode", choices=("advisory", "enforce"), default="advisory")
+    initialize.add_argument(
+        "--session-audit",
+        choices=("off", "advisory", "enforce"),
+        default="off",
+    )
+    initialize.add_argument(
+        "--session-reviewer",
+        choices=("auto", "codex", "claude-code", "consensus"),
+        default="auto",
+    )
+    initialize.add_argument("--session-max-retries", type=int, default=2)
+    initialize.add_argument("--dry-run", action="store_true")
+    initialize.add_argument("--format", choices=("text", "json"), default="text")
 
     inspect = subparsers.add_parser("inspect", help="analyze one local session artifact")
     inspect.add_argument("source", nargs="?", help="Claude Code or Codex JSONL artifact")
@@ -485,6 +532,52 @@ def _parser() -> argparse.ArgumentParser:
     case_verify.add_argument("--hmac-key-file")
     case_verify.add_argument("--format", choices=("text", "json"), default="text")
 
+    proof = subparsers.add_parser(
+        "proof",
+        help="map active requirements to deterministic completion evidence",
+    )
+    proof_actions = proof.add_subparsers(dest="proof_action", required=True)
+    proof_init = proof_actions.add_parser(
+        "init",
+        help="create a workspace-bound proof plan from a session audit",
+    )
+    proof_init.add_argument("--audit", help="explicit session-audit JSON; defaults to latest")
+    proof_init.add_argument("--workspace", default=".")
+    proof_init.add_argument("--state-dir", help=argparse.SUPPRESS)
+    proof_init.add_argument(
+        "--proof",
+        action="append",
+        default=[],
+        metavar="R1=KIND:TARGET",
+        help="attach a safe proof; repeat for multiple proofs",
+    )
+    proof_init.add_argument("--output", required=True)
+    proof_init.add_argument("--format", choices=("text", "json"), default="text")
+    proof_verify = proof_actions.add_parser(
+        "verify",
+        help="evaluate a proof plan against the current workspace",
+    )
+    proof_verify.add_argument("plan")
+    proof_verify.add_argument("--workspace", default=".")
+    proof_verify.add_argument("--audit", help="explicit source session audit")
+    proof_verify.add_argument("--state-dir", help=argparse.SUPPRESS)
+    proof_verify.add_argument(
+        "--run-trusted-policy-checks",
+        action="store_true",
+        help="execute only check IDs resolved from the trusted project gate policy",
+    )
+    proof_verify.add_argument("--timeout", type=int, default=300)
+    proof_verify.add_argument("--output")
+    proof_verify.add_argument("--format", choices=("text", "json"), default="text")
+    proof_receipt_verify = proof_actions.add_parser(
+        "receipt-verify",
+        help="verify receipt integrity and optional plan/workspace binding",
+    )
+    proof_receipt_verify.add_argument("receipt")
+    proof_receipt_verify.add_argument("--plan")
+    proof_receipt_verify.add_argument("--workspace")
+    proof_receipt_verify.add_argument("--format", choices=("text", "json"), default="text")
+
     calibrate = subparsers.add_parser(
         "calibrate",
         help="create or score a human-labelled session-audit cohort",
@@ -761,6 +854,16 @@ def _schema(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _demo(args: argparse.Namespace) -> int:
+    result = run_demo()
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(render_demo_text(result), end="")
+    # The synthetic case intentionally contains a failure; the demo itself succeeded.
+    return EXIT_OK
+
+
 def _selected_agents(value: str, *, installed_only: bool) -> tuple[str, ...]:
     if value == "auto":
         agents = detected_agents() if installed_only else ("claude-code", "codex")
@@ -792,16 +895,22 @@ def _print_operation(value: Mapping[str, object], *, output_format: str) -> None
         print("TRUST: restart the agent and approve the project directory and hook definition.")
 
 
-def _setup(args: argparse.Namespace) -> int:
+def _configure_hooks(
+    args: argparse.Namespace,
+    *,
+    action: str,
+    schema: str,
+) -> dict[str, object]:
     workspace = resolve_workspace(Path.cwd())
     policy_result: dict[str, object] | None = None
-    if args.skip_policy and args.session_audit != "off":
+    skip_policy = bool(getattr(args, "skip_policy", False))
+    if skip_policy and args.session_audit != "off":
         raise ValueError("--session-audit requires policy setup")
     if args.session_audit == "off" and (
         args.session_reviewer != "auto" or args.session_max_retries != 2
     ):
         raise ValueError("session reviewer and retries require --session-audit")
-    if not args.skip_policy:
+    if not skip_policy:
         path, policy, changed = write_suggested_policy(
             workspace,
             mode=args.mode,
@@ -838,15 +947,44 @@ def _setup(args: argparse.Namespace) -> int:
         ).to_dict()
         for agent in _selected_agents(args.agent, installed_only=True)
     ]
-    result: dict[str, object] = {
-        "schema": "sessionsleuth.setup-result.v1",
-        "action": "setup-dry-run" if args.dry_run else "setup",
+    return {
+        "schema": schema,
+        "action": f"{action}-dry-run" if args.dry_run else action,
         "workspace": str(workspace),
         "integrations": integrations,
         "policy": policy_result,
         "trust_required": True,
     }
+
+
+def _setup(args: argparse.Namespace) -> int:
+    result = _configure_hooks(
+        args,
+        action="setup",
+        schema="sessionsleuth.setup-result.v1",
+    )
     _print_operation(result, output_format=args.format)
+    return EXIT_OK
+
+
+def _init(args: argparse.Namespace) -> int:
+    result = _configure_hooks(
+        args,
+        action="init",
+        schema="sessionsleuth.init-result.v1",
+    )
+    result["semantic_session_audit"] = args.session_audit
+    result["next_steps"] = [
+        "Restart the selected agent and approve the project hook definition.",
+        "Run sessionsleuth verify-current --workspace . when you want an independent semantic audit.",
+        "Run sessionsleuth proof init after an audit to attach deterministic evidence.",
+    ]
+    _print_operation(result, output_format=args.format)
+    if args.format == "text":
+        print(f"SEMANTIC SESSION AUDIT: {str(args.session_audit).upper()}")
+        print("NEXT: restart the agent, then run:")
+        print("  sessionsleuth verify-current --workspace .")
+        print("No model is called automatically when semantic session audit is OFF.")
     return EXIT_OK
 
 
@@ -1136,6 +1274,104 @@ def _case(args: argparse.Namespace) -> int:
     return EXIT_OK if result["verified"] else EXIT_INTEGRITY
 
 
+def _proof(args: argparse.Namespace) -> int:
+    if args.proof_action == "receipt-verify":
+        receipt = load_proof_receipt(args.receipt)
+        plan = None
+        if args.plan:
+            if not args.workspace:
+                raise ValueError("--plan receipt verification also requires --workspace")
+            plan = load_proof_plan(args.plan, workspace=args.workspace)
+        result = verify_proof_receipt(
+            receipt,
+            plan=plan,
+            workspace=args.workspace,
+        )
+        if args.format == "json":
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(render_proof_verification_text(result), end="")
+        return EXIT_OK if result["verified"] else EXIT_INTEGRITY
+    workspace = resolve_workspace(args.workspace)
+    if args.proof_action == "init":
+        if args.audit:
+            audit = load_session_audit(args.audit, workspace=workspace)
+        else:
+            audits = discover_session_audits(
+                workspace,
+                state_root=args.state_dir,
+            )
+            if not audits:
+                raise ValueError(
+                    "no session audit was found; run sessionsleuth verify-current first"
+                )
+            audit = audits[-1]
+        plan = build_proof_plan_from_audit(
+            audit,
+            workspace=workspace,
+            proof_specs=args.proof,
+        )
+        path = write_output(
+            args.output,
+            json.dumps(plan, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        )
+        if args.format == "json":
+            print(json.dumps(plan, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(f"Requirement proof plan written: {path}")
+            print(render_proof_plan_text(plan), end="")
+        return EXIT_OK
+    plan = load_proof_plan(args.plan, workspace=workspace)
+    source_audit = None
+    source = plan.get("source_audit")
+    if source is not None:
+        if args.audit:
+            source_audit = load_session_audit(args.audit, workspace=workspace)
+        else:
+            audits = discover_session_audits(workspace, state_root=args.state_dir)
+            source_audit = next(
+                (
+                    item
+                    for item in reversed(audits)
+                    if item.get("audit_id") == source.get("audit_id")
+                    and item.get("audit_sha256") == source.get("audit_sha256")
+                ),
+                None,
+            )
+            if source_audit is None:
+                raise ValueError(
+                    "the plan's source audit was not found; provide --audit explicitly"
+                )
+    if args.output:
+        receipt_output = Path(args.output).expanduser().resolve(strict=False)
+        try:
+            receipt_output.relative_to(workspace)
+        except ValueError:
+            pass
+        else:
+            raise ValueError(
+                "proof receipt output must be outside the verified workspace"
+            )
+    receipt = verify_proof_plan(
+        plan,
+        workspace=workspace,
+        run_trusted_policy_checks=bool(args.run_trusted_policy_checks),
+        timeout_seconds=args.timeout,
+        source_audit=source_audit,
+    )
+    output = (
+        json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if args.format == "json"
+        else render_proof_receipt_text(receipt)
+    )
+    if args.output:
+        path = write_output(args.output, output)
+        print(f"Requirement proof receipt written: {path}")
+    else:
+        print(output, end="")
+    return EXIT_OK if receipt["verdict"] == "pass" else EXIT_FINDINGS
+
+
 def _calibrate(args: argparse.Namespace) -> int:
     if args.calibration_action == "template":
         result = calibration_template(
@@ -1409,6 +1645,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     handlers = {
+        "demo": _demo,
+        "init": _init,
         "inspect": _inspect,
         "doctor": _doctor,
         "compatibility": _compatibility,
@@ -1426,6 +1664,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "dashboard": _dashboard,
         "ontology": _ontology,
         "case": _case,
+        "proof": _proof,
         "calibrate": _calibrate,
         "policy": _policy,
         "ci": _ci,

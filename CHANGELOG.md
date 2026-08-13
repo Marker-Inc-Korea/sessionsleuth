@@ -5,6 +5,52 @@ versioning and the structure of Keep a Changelog.
 
 ## Unreleased
 
+## 0.12.0 - 2026-08-13
+
+### Added
+
+- `sessionsleuth demo`, a sub-second synthetic missed-requirement demonstration
+  that makes no model or network call.
+- `sessionsleuth init`, a concise onboarding wrapper around the existing
+  idempotent, backup-preserving hook and advisory-policy setup.
+- Requirement-to-Proof plans and workspace-bound receipts for safe
+  `file_exists`, `file_absent`, `file_contains`, and gate-policy check evidence.
+- `proof init` generation from retained or explicit session audits and
+  `proof verify` evaluation with distinct pass, fail, and indeterminate outcomes.
+- `proof receipt-verify` for strict receipt integrity, optional source-plan
+  binding, and current-workspace freshness verification.
+- Versioned proof-plan and proof-receipt JSON Schema contracts plus a four-case
+  public deterministic smoke cohort.
+
+### Security
+
+- Audit-derived proof plans are checked against the integrity-verified source
+  audit, preventing active requirements from being deleted, reordered, or
+  rewritten before proof evaluation.
+- Proof plans cannot contain arbitrary commands. Policy checks are resolved by
+  ID from the validated project policy and execute without a shell only after
+  explicit `--run-trusted-policy-checks` consent.
+- File predicates reject absolute, traversing, non-normalized, symlinked,
+  oversized, changing, and non-regular targets. Receipts retain hashes and
+  bounded metadata rather than file or process output content.
+- Every parent path component is opened descriptor-relatively with no symlink
+  following, preventing checked parents from being replaced to redirect reads.
+- Proof evaluation and policy execution become indeterminate if the workspace
+  changes or sticky mutation observation is unavailable.
+- Plan and receipt requirement/proof IDs are JSON object keys, making uniqueness
+  structural; path and per-requirement proof bounds match runtime and schema.
+- Receipt verification rejects malformed timestamps, nested evidence values,
+  non-finite numbers, and contradictory stable-workspace claims even when an
+  untrusted writer recomputes the unkeyed receipt digest.
+- Stable receipts use one shared snapshot while unstable receipts retain both
+  endpoints, so the public schema cannot represent unequal hashes as stable.
+
+### Validation
+
+- Added focused schema, CLI, path-boundary, parent-replacement race, symlink,
+  unavailable-monitor, source-audit lineage, policy execution, fail-closed, and
+  public-cohort regression coverage.
+
 ## 0.11.0 - 2026-08-11
 
 ### Added

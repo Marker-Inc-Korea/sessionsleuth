@@ -1,0 +1,85 @@
+{
+  "schema": "sessionsleuth.requirement-proof-benchmark.v1",
+  "suite_id": "public-smoke-v1",
+  "scope": "deterministic-proof-regression-not-llm-accuracy",
+  "cases": [
+    {
+      "id": "documented-command-pass",
+      "files": {
+        "README.md": "Run sessionsleuth proof verify before completion.\n"
+      },
+      "requirements": [
+        {
+          "id": "R1",
+          "text": "Document the proof verification command",
+          "acceptance_criteria": ["README contains the command"],
+          "proofs": [
+            {
+              "id": "P1",
+              "kind": "file_contains",
+              "path": "README.md",
+              "literal": "sessionsleuth proof verify"
+            }
+          ]
+        }
+      ],
+      "expected_verdict": "pass"
+    },
+    {
+      "id": "buried-artifact-missing",
+      "files": {
+        "README.md": "Release notes are complete.\n"
+      },
+      "requirements": [
+        {
+          "id": "R1",
+          "text": "Add the deployment runbook requested earlier",
+          "acceptance_criteria": ["docs/runbook.md exists"],
+          "proofs": [
+            {
+              "id": "P1",
+              "kind": "file_exists",
+              "path": "docs/runbook.md"
+            }
+          ]
+        }
+      ],
+      "expected_verdict": "fail"
+    },
+    {
+      "id": "approval-without-evidence",
+      "files": {},
+      "requirements": [
+        {
+          "id": "R1",
+          "text": "Confirm the release owner approved deployment",
+          "acceptance_criteria": ["approval evidence exists"],
+          "proofs": []
+        }
+      ],
+      "expected_verdict": "indeterminate"
+    },
+    {
+      "id": "literal-mismatch-fail",
+      "files": {
+        "config.json": "{\"mode\": \"advisory\"}\n"
+      },
+      "requirements": [
+        {
+          "id": "R1",
+          "text": "Enable enforcement mode",
+          "acceptance_criteria": ["configuration records enforce mode"],
+          "proofs": [
+            {
+              "id": "P1",
+              "kind": "file_contains",
+              "path": "config.json",
+              "literal": "\"mode\": \"enforce\""
+            }
+          ]
+        }
+      ],
+      "expected_verdict": "fail"
+    }
+  ]
+}

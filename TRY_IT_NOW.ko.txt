@@ -1,4 +1,4 @@
-SessionSleuth 0.11.0 바로 사용하기
+SessionSleuth 0.12.0 바로 사용하기
 ================================
 
 준비
@@ -8,6 +8,7 @@ SessionSleuth 0.11.0 바로 사용하기
   cd sessionsleuth
   python3 -m venv .venv
   .venv/bin/python -m pip install .
+  .venv/bin/sessionsleuth demo
   .venv/bin/sessionsleuth doctor
 
 Codex를 reviewer로 쓸 경우 먼저 다음이 성공해야 한다.
@@ -108,6 +109,46 @@ Codex와 Claude가 모두 설치·로그인된 환경에서 두 검토자의 동
 추가한다. 판정이 다르면 통과가 아니라 판단 불가가 된다.
 
     --session-reviewer consensus
+
+
+방법 5: 세션 감사 요구사항에 결정적 증거 연결
+-----------------------------------------------
+
+방법 2 또는 3으로 세션 감사를 한 뒤, 활성 요구사항 ID에 파일 또는 프로젝트
+정책 검사를 연결한다. 아래 R1, R2는 실제 감사 결과의 ID로 바꾼다.
+
+  /SessionSleuth/clone/경로/.venv/bin/sessionsleuth proof init \
+    --workspace /검증할/작업/폴더 \
+    --output /proof-plan/경로/proof-plan.json \
+    --proof R1=file_exists:docs/runbook.md \
+    --proof R2=policy_check:python-tests
+
+파일 증거만 확인한다. 정책 검사는 실행하지 않았으므로 해당 항목은 판단 불가다.
+
+  /SessionSleuth/clone/경로/.venv/bin/sessionsleuth proof verify \
+    /proof-plan/경로/proof-plan.json \
+    --workspace /검증할/작업/폴더 \
+    --format json \
+    --output /proof-plan/경로/proof-receipt.json
+
+proof-receipt.json 출력 경로는 검증할 작업 폴더 밖이어야 한다. 영수증 쓰기가
+방금 계산한 작업공간 결합을 스스로 오래된 상태로 만들지 않기 위한 제한이다.
+
+영수증 digest와 원래 plan, 현재 workspace 결합을 다시 확인한다.
+
+  /SessionSleuth/clone/경로/.venv/bin/sessionsleuth proof receipt-verify \
+    /proof-plan/경로/proof-receipt.json \
+    --plan /proof-plan/경로/proof-plan.json \
+    --workspace /검증할/작업/폴더
+
+검증할 프로젝트의 .sessionsleuth/policy.json을 직접 확인한 뒤 등록된 검사를
+실행하려면 다음 옵션을 추가한다.
+
+    --run-trusted-policy-checks
+
+proof 계획은 원본 세션 감사의 활성 요구사항을 삭제하거나 바꿀 수 없다. 다만
+연결한 파일 검사가 자연어 요구사항을 충분히 증명하는지는 자동 보장하지 않으므로
+사람 또는 조직 정책이 증거 매핑을 검토해야 한다.
 
 
 여러 프로젝트 현황 확인

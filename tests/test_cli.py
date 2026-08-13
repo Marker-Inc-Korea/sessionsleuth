@@ -4,6 +4,105 @@ import sys
 from pathlib import Path
 
 from sessionsleuth.cli import EXIT_FINDINGS, EXIT_INTEGRITY, EXIT_OK, main
+from sessionsleuth.requirement_proof import build_proof_plan
+
+
+def test_demo_and_init_dry_run_cli(
+    tmp_path: Path, monkeypatch: object, capsys: object
+) -> None:
+    assert main(["demo"]) == EXIT_OK
+    output = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "synthetic; no model or network call" in output
+    assert "[FAIL] R1" in output
+    assert "[INDETERMINATE] R3" in output
+
+    monkeypatch.chdir(tmp_path)  # type: ignore[attr-defined]
+    assert (
+        main(["init", "--agent", "codex", "--dry-run"])
+        == EXIT_OK
+    )
+    output = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "SEMANTIC SESSION AUDIT: OFF" in output
+    assert "sessionsleuth verify-current --workspace ." in output
+    assert not (tmp_path / ".codex" / "hooks.json").exists()
+    assert not (tmp_path / ".sessionsleuth" / "policy.json").exists()
+
+
+def test_proof_verify_cli_returns_findings_for_missing_evidence(
+    tmp_path: Path, capsys: object
+) -> None:
+    plan = build_proof_plan(
+        [
+            {
+                "id": "R1",
+                "text": "Create a release note",
+                "acceptance_criteria": [],
+                "proofs": [
+                    {"id": "P1", "kind": "file_exists", "path": "RELEASE.md"}
+                ],
+            }
+        ],
+        workspace=tmp_path,
+    )
+    plan_path = tmp_path / "proof-plan.json"
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+
+    assert (
+        main(
+            [
+                "proof",
+                "verify",
+                str(plan_path),
+                "--workspace",
+                str(tmp_path),
+            ]
+        )
+        == EXIT_FINDINGS
+    )
+    assert "Requirement proof: FAIL" in capsys.readouterr().out  # type: ignore[attr-defined]
+
+    assert (
+        main(
+            [
+                "proof",
+                "verify",
+                str(plan_path),
+                "--workspace",
+                str(tmp_path),
+                "--output",
+                str(tmp_path / "receipt.json"),
+            ]
+        )
+        == 2
+    )
+    assert "must be outside" in capsys.readouterr().err  # type: ignore[attr-defined]
+
+
+def test_proof_receipt_verify_cli(tmp_path: Path, capsys: object) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "README.md").write_text("proof", encoding="utf-8")
+    plan = build_proof_plan(
+        [
+            {
+                "id": "R1",
+                "text": "Keep proof documentation",
+                "acceptance_criteria": [],
+                "proofs": [
+                    {"id": "P1", "kind": "file_exists", "path": "README.md"}
+                ],
+            }
+        ],
+        workspace=workspace,
+    )
+    from sessionsleuth.requirement_proof import verify_proof_plan
+
+    receipt = verify_proof_plan(plan, workspace=workspace)
+    receipt_path = tmp_path / "receipt.json"
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    assert main(["proof", "receipt-verify", str(receipt_path)]) == EXIT_OK
+    assert "Requirement proof receipt: VERIFIED" in capsys.readouterr().out  # type: ignore[attr-defined]
 
 
 def test_inspect_json_and_fail_threshold(
