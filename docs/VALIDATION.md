@@ -253,6 +253,17 @@ cohort. A fresh wheel installation reported version 0.12.0 and ran
 contracts and packaging, not proof-mapping sufficiency or LLM
 requirement-recovery accuracy.
 
+The 0.13.0 qualification adds independent Agent Permission Profiler artifact
+verification. The full 208-test regression suite passed with Ruff, strict mypy,
+version consistency, source compilation, and public-hygiene scanning over 154
+files. The isolated 78-entry wheel contract passed, and a fresh no-dependency
+installation reported 0.13.0, exposed the new schema, and generated a real
+content-minimized Codex cohort receipt. That receipt verified policy, workspace,
+and replay binding at 0.884615 deterministic coverage with 69 blocked and 30
+indeterminate occurrences while retaining `authorization_ready=false`. This
+establishes cross-tool evidence-flow operability; it does not qualify the policy
+for automatic enforcement.
+
 The 0.8.0 local qualification passed 153 tests together with Ruff, mypy,
 public-hygiene scanning, sdist and wheel builds, an installed-wheel CLI smoke
 test, and the wheel-content check. A fresh Codex dogfood review first returned

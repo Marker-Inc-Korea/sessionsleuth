@@ -29,6 +29,7 @@ _SCHEMA_FILES = {
     "gate-policy-audit": "gate-policy-audit-v1.schema.json",
     "gate-policy-replay": "gate-policy-replay-v1.schema.json",
     "gate-receipt": "gate-receipt-v1.schema.json",
+    "permission-evidence": "permission-evidence-v1.schema.json",
     "report": "report-v1.schema.json",
     "requirement-proof-plan": "requirement-proof-plan-v1.schema.json",
     "requirement-proof-receipt": "requirement-proof-receipt-v1.schema.json",

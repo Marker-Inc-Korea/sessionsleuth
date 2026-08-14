@@ -5,6 +5,32 @@ versioning and the structure of Keep a Changelog.
 
 ## Unreleased
 
+## 0.13.0 - 2026-08-14
+
+### Added
+
+- `permission-evidence verify` for independently checking Agent Permission
+  Profiler policy, regression-case, and replay artifacts against the current
+  workspace.
+- Digest-bound permission evidence receipts with explicit blocked,
+  indeterminate, and deterministic-coverage measurements.
+- A versioned `permission-evidence` JSON Schema contract and optional completion
+  case artifact workflow.
+
+### Security
+
+- External permission artifacts are bounded, regular non-symlink JSON inputs.
+- Policy and simulation digests, workspace binding, and regression thresholds
+  must all agree before a receipt is marked verified.
+- Every permission receipt fixes `authorization_ready=false`: successful
+  regression verification is evidence integrity, not permission approval.
+
+### Validation
+
+- Added success, regression-failure, receipt-integrity, schema, and CLI tests.
+- An actual content-minimized Codex holdout replay produced a workspace-bound
+  verified receipt while preserving the non-authorization boundary.
+
 ## 0.12.0 - 2026-08-13
 
 ### Added

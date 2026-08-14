@@ -38,6 +38,7 @@ REQUIRED = {
     "sessionsleuth/schemas/gate-policy-audit-v1.schema.json",
     "sessionsleuth/schemas/gate-policy-replay-v1.schema.json",
     "sessionsleuth/schemas/gate-receipt-v1.schema.json",
+    "sessionsleuth/schemas/permission-evidence-v1.schema.json",
     "sessionsleuth/schemas/report-v1.schema.json",
     "sessionsleuth/schemas/requirement-proof-plan-v1.schema.json",
     "sessionsleuth/schemas/requirement-proof-receipt-v1.schema.json",

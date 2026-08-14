@@ -108,6 +108,6 @@ def test_release_manifest_rejects_symlink_artifact(tmp_path: Path, monkeypatch) 
 
 
 def test_release_version_matches_tag_and_package_metadata(monkeypatch) -> None:
-    monkeypatch.setattr("sys.argv", ["check_version.py", "v0.12.0"])
+    monkeypatch.setattr("sys.argv", ["check_version.py", "v0.13.0"])
 
     assert version_main() == 0

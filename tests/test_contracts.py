@@ -33,6 +33,7 @@ def test_bundled_schemas_have_stable_names() -> None:
         "gate-policy-audit",
         "gate-policy-replay",
         "gate-receipt",
+        "permission-evidence",
         "report",
         "requirement-proof-plan",
         "requirement-proof-receipt",

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sessionsleuth:schema:permission-evidence:v1",
+  "title": "SessionSleuth Permission Evidence Receipt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "verified_at", "status", "evidence_type", "authorization_ready", "workspace_locator_sha256", "inputs", "measurements", "checks", "receipt_sha256"],
+  "properties": {
+    "schema": {"const": "sessionsleuth.permission-evidence.v1"},
+    "verified_at": {"type": "string", "format": "date-time"},
+    "status": {"enum": ["verified", "failed"]},
+    "evidence_type": {"const": "agent-permission-profiler-regression"},
+    "authorization_ready": {"const": false},
+    "workspace_locator_sha256": {"$ref": "#/$defs/digest"},
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case_sha256", "policy_sha256", "simulation_sha256"],
+      "properties": {
+        "case_sha256": {"$ref": "#/$defs/digest"},
+        "policy_sha256": {"$ref": "#/$defs/digest"},
+        "simulation_sha256": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "measurements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blocked_occurrences", "indeterminate_occurrences", "deterministic_coverage"],
+      "properties": {
+        "blocked_occurrences": {"type": "integer", "minimum": 0},
+        "indeterminate_occurrences": {"type": "integer", "minimum": 0},
+        "deterministic_coverage": {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+      }
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
+          "status": {"enum": ["passed", "failed"]}
+        }
+      }
+    },
+    "receipt_sha256": {"$ref": "#/$defs/digest"}
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

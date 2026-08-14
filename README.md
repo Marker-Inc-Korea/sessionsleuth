@@ -360,7 +360,7 @@ external to the bundle:
 
 ```bash
 sessionsleuth case build --workspace . --output ../release-case \
-  --artifact wheel=dist/sessionsleuth-0.12.0-py3-none-any.whl \
+  --artifact wheel=dist/sessionsleuth-0.13.0-py3-none-any.whl \
   --artifact sbom=dist/sbom.spdx.json
 sessionsleuth case verify ../release-case --workspace .
 sessionsleuth schema completion-evidence-case
@@ -370,6 +370,26 @@ sessionsleuth schema completion-evidence-verification
 Use `--hmac-key-file /secure/case.key` on both commands when authenticity must
 be checked against externally managed key material. See
 [Completion Evidence Case](docs/EVIDENCE_CASE.md).
+
+Bind a trace-derived permission replay to the current workspace after creating
+the proposal and regression case with Agent Permission Profiler:
+
+```bash
+sessionsleuth permission-evidence verify \
+  --case permission-profile/regression-case.json \
+  --policy permission-profile/policy.json \
+  --simulation permission-profile/holdout-simulation.json \
+  --workspace . \
+  --output ../permission-evidence.json
+sessionsleuth schema permission-evidence
+```
+
+The receipt verifies artifact digests, workspace binding, and regression
+thresholds. It always records `authorization_ready=false`; an administrator must
+still decide whether the observed-lower-bound proposal is safe and complete.
+Attach the receipt to a private completion case with
+`--artifact permission-evidence=../permission-evidence.json` when needed. See
+[Permission Evidence](docs/PERMISSION_EVIDENCE.md).
 
 Reuse a case as bounded evidence for a fresh semantic review. SessionSleuth
 verifies the case and its current-workspace binding before creating or loading

@@ -83,6 +83,10 @@ from .ontology import (
     render_ontology_text,
 )
 from .parsers import parse_session
+from .permission_evidence import (
+    render_permission_evidence_text,
+    verify_permission_regression,
+)
 from .policy_audit import (
     DEFAULT_MAX_TRACKED_FILES,
     audit_policy_coverage,
@@ -577,6 +581,26 @@ def _parser() -> argparse.ArgumentParser:
     proof_receipt_verify.add_argument("--plan")
     proof_receipt_verify.add_argument("--workspace")
     proof_receipt_verify.add_argument("--format", choices=("text", "json"), default="text")
+
+    permission = subparsers.add_parser(
+        "permission-evidence",
+        help="verify trace-derived permission regression evidence",
+    )
+    permission_actions = permission.add_subparsers(
+        dest="permission_action", required=True
+    )
+    permission_verify = permission_actions.add_parser(
+        "verify",
+        help="bind an Agent Permission Profiler replay to the current workspace",
+    )
+    permission_verify.add_argument("--case", required=True)
+    permission_verify.add_argument("--policy", required=True)
+    permission_verify.add_argument("--simulation", required=True)
+    permission_verify.add_argument("--workspace", default=".")
+    permission_verify.add_argument("--output", required=True)
+    permission_verify.add_argument(
+        "--format", choices=("text", "json"), default="text"
+    )
 
     calibrate = subparsers.add_parser(
         "calibrate",
@@ -1372,6 +1396,25 @@ def _proof(args: argparse.Namespace) -> int:
     return EXIT_OK if receipt["verdict"] == "pass" else EXIT_FINDINGS
 
 
+def _permission_evidence(args: argparse.Namespace) -> int:
+    if args.permission_action != "verify":
+        raise ValueError("unsupported permission evidence action")
+    receipt = verify_permission_regression(
+        args.case,
+        args.policy,
+        args.simulation,
+        workspace=args.workspace,
+    )
+    output = json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    path = write_output(args.output, output)
+    if args.format == "json":
+        print(output, end="")
+    else:
+        print(f"Permission evidence written: {path}")
+        print(render_permission_evidence_text(receipt), end="")
+    return EXIT_OK if receipt["status"] == "verified" else EXIT_INTEGRITY
+
+
 def _calibrate(args: argparse.Namespace) -> int:
     if args.calibration_action == "template":
         result = calibration_template(
@@ -1665,6 +1708,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "ontology": _ontology,
         "case": _case,
         "proof": _proof,
+        "permission-evidence": _permission_evidence,
         "calibrate": _calibrate,
         "policy": _policy,
         "ci": _ci,
